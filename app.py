@@ -50,7 +50,7 @@ PAGE = r'''<!doctype html>
         <td>{{ item.size if not item.is_dir else '-' }}</td>
         <td>
           {% if not item.is_dir %}<a href="{{ url_for('download', path=item.rel) }}">Download</a>{% endif %}
-          <form method="post" action="{{ url_for('delete') }}" onsubmit="return confirm('Delete {{ item.name }}?')">
+          <form method="post" action="{{ url_for('delete', _external=False) }}" onsubmit="return confirm('Delete {{ item.name }}?')">
             <input type="hidden" name="path" value="{{ item.rel }}">
             <button type="submit">Delete</button>
           </form>
