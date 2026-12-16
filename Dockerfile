@@ -9,6 +9,7 @@ WORKDIR /app
 RUN pip install --no-cache-dir flask
 
 COPY app.py .
+COPY templates templates
 
 RUN mkdir -p /data
 
