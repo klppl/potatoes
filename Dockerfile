@@ -8,11 +8,15 @@ WORKDIR /app
 
 RUN pip install --no-cache-dir flask
 
-COPY app.py .
+COPY app.py db.py worker.py run.py check_delete_isolation.py ./
 COPY templates templates
+COPY static static
 
 RUN mkdir -p /data
 
 EXPOSE 5000
 
-CMD ["python", "app.py"]
+ENV POTATO_DB=/config/potato.db
+RUN mkdir -p /config && python check_delete_isolation.py
+
+CMD ["python", "run.py"]

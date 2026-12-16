@@ -1,5 +1,7 @@
 # potato
 
+A small web file manager for one folder, built for phones and tablets.
+
 ## Run with Docker
 
 Build the Docker image:
@@ -8,10 +10,41 @@ Build the Docker image:
 docker build -t potato .
 ```
 
-Start the container:
+Start the container, with the folder to manage mounted at `/data`:
 
 ```sh
-docker run --name potato -p 5000:5000 potato
+docker run -d --name potato -p 5000:5000 -e POTATO_PASSWORD=choose-a-password \
+  -v /path/to/files:/data -v /path/to/potato-config:/config potato
 ```
 
-Then open http://localhost:5000.
+Then open http://localhost:5000 and sign in with that password.
+
+## Settings
+
+| Variable | Purpose |
+| --- | --- |
+| `POTATO_PASSWORD` | Required. The password for the sign-in page. Without it nobody can sign in. |
+| `SECRET_KEY` | Optional. Signs the sign-in cookie. If unset, potato makes one and keeps it in `/config/secret_key`, so sign-ins survive restarts when `/config` is mounted. |
+| `DATA_ROOT` | Folder to manage inside the container. Default `/data`. |
+| `POTATO_DB` | Database of items marked for deletion. Default `/config/potato.db`; mount `/config` so it survives a recreate. |
+| `POTATO_DELETE_DELAY_HOURS` | How long a deleted item waits before the cleanup worker removes it. Default `24`. |
+| `POTATO_WORKER_POLL_SECONDS` | How often the worker checks for items to remove. Default `30`. |
+
+Sign-ins last 30 days. Ten wrong passwords from one address lock it out for 15 minutes.
+
+## How deleting works
+
+The web app never deletes anything. Deleting an item in the UI only marks it in a small
+SQLite database (`db.py`) and hides it from the list. A separate background process,
+`worker.py`, is the only code that removes files and folders. It does so once the delay has
+passed, and only if the item is still the one that was marked (same type, and for files the
+same size and modification time); otherwise it skips it. If removing fails, for example on a
+read-only mount, it keeps the mark and retries with a growing wait, up to an hour.
+
+Until the worker removes an item, it can be restored: Filters → Show deleted, then Restore.
+Filters also has a switch for hidden files (names starting with a dot).
+
+`run.py` starts the web app and the worker together and stops the container if either exits.
+`check_delete_isolation.py` runs during `docker build` and fails the build if delete, move
+or overwrite calls appear anywhere but `worker.py`. Uploads never overwrite: a name that is
+taken gets a number, as in `file (1).txt`.

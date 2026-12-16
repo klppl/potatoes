@@ -9,139 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Files">
   <title>{{ breadcrumbs[-1].name if breadcrumbs else 'Files' }} · Files</title>
-  <style>
-    :root {
-      --bg: #f6f7f9; --surface: #ffffff; --surface-2: #f0f2f5; --text: #1b1f24; --muted: #6b7280;
-      --border: #e5e7eb; --accent: #2563eb; --accent-text: #ffffff; --danger: #dc2626;
-      --shadow: 0 1px 2px rgb(0 0 0 / .06), 0 8px 24px rgb(0 0 0 / .08);
-      --radius: 14px; --row-h: 60px;
-      --k-folder: #f59e0b; --k-video: #8b5cf6; --k-audio: #ec4899; --k-image: #10b981;
-      --k-text: #64748b; --k-archive: #b45309; --k-file: #94a3b8;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0f1115; --surface: #171a21; --surface-2: #1f232c; --text: #e6e8eb; --muted: #9aa3af;
-        --border: #262b35; --accent: #6b9bff; --accent-text: #0b1020; --danger: #f87171;
-        --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 8px 24px rgb(0 0 0 / .4);
-      }
-    }
-    * { box-sizing: border-box; }
-    html { -webkit-text-size-adjust: 100%; }
-    body {
-      margin: 0; background: var(--bg); color: var(--text);
-      font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-      padding-bottom: env(safe-area-inset-bottom);
-    }
-    a { color: inherit; text-decoration: none; }
-    button, input, select { font: inherit; color: inherit; }
-    svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
-
-    /* Top bar */
-    .top { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 88%, transparent);
-      -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px);
-      border-bottom: 1px solid var(--border); padding-top: env(safe-area-inset-top); }
-    .titlebar { display: flex; align-items: center; gap: 12px; padding: 12px 0 6px; }
-    .titlebar h1 { font-size: 1.5rem; margin: 0; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px;
-      border-radius: 999px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; white-space: nowrap;
-      -webkit-tap-highlight-color: transparent; }
-    .btn:hover { background: var(--surface-2); }
-    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
-    .btn.primary:hover { filter: brightness(1.08); }
-    .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
-    .btn.icon { width: 44px; padding: 0; }
-    .btn:focus-visible, .row-main:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
-    @media (max-width: 520px) { .btn .label { display: none; } .titlebar .btn { width: 44px; padding: 0; } }
-
-    .crumbs { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 8px; white-space: nowrap; }
-    .crumbs::-webkit-scrollbar { display: none; }
-    .crumbs a { padding: 6px 10px; border-radius: 8px; color: var(--muted); }
-    .crumbs a:hover { background: var(--surface-2); color: var(--text); }
-    .crumbs a[aria-current] { color: var(--text); font-weight: 600; }
-    .crumbs .sep { color: var(--muted); opacity: .6; }
-    .crumbs svg.i { width: 18px; height: 18px; vertical-align: -3px; }
-
-    .tools { display: flex; gap: 8px; padding-bottom: 12px; }
-    .search { flex: 1; position: relative; min-width: 0; }
-    .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--muted); }
-    .search input { width: 100%; height: 44px; padding: 0 12px 0 38px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
-    select { height: 44px; padding: 0 34px 0 14px; border-radius: 12px; border: 1px solid var(--border); -webkit-appearance: none; appearance: none;
-      background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%239aa3af%27 stroke-width=%272.2%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27m6 9 6 6 6-6%27/%3E%3C/svg%3E") no-repeat right 10px center / 16px; }
-
-    /* List */
-    .summary { color: var(--muted); font-size: .875rem; margin: 14px 4px 8px; }
-    .list { list-style: none; margin: 0 0 32px; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-    .row { display: grid; grid-template-columns: 1fr auto; align-items: center; min-height: var(--row-h); border-top: 1px solid var(--border); }
-    .row:first-child { border-top: 0; }
-    .row[hidden] { display: none; }
-    .row-main { display: flex; align-items: center; gap: 14px; padding: 10px 8px 10px 14px; min-width: 0; text-align: left;
-      background: none; border: 0; cursor: pointer; width: 100%; height: 100%; -webkit-tap-highlight-color: transparent; }
-    .row:hover { background: var(--surface-2); }
-    .ficon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; flex: none;
-      color: var(--kc); background: color-mix(in srgb, var(--kc) 14%, transparent); }
-    .k-folder { --kc: var(--k-folder); } .k-video { --kc: var(--k-video); } .k-audio { --kc: var(--k-audio); }
-    .k-image { --kc: var(--k-image); } .k-text { --kc: var(--k-text); } .k-archive { --kc: var(--k-archive); } .k-file { --kc: var(--k-file); }
-    .name-wrap { min-width: 0; flex: 1; }
-    .name { display: block; overflow-wrap: anywhere; line-height: 1.3; }
-    .meta { display: block; color: var(--muted); font-size: .8125rem; margin-top: 2px; }
-    .cols { display: none; }
-    .acts { display: flex; align-items: center; gap: 2px; padding-right: 6px; }
-    .acts .btn { border: 0; background: none; color: var(--muted); }
-    .acts .btn:hover { background: var(--surface-2); color: var(--text); }
-    .acts .wide { display: none; }
-    @media (min-width: 760px) {
-      .row { grid-template-columns: 1fr 110px 170px auto; }
-      .cols { display: block; color: var(--muted); font-size: .875rem; padding: 0 8px; white-space: nowrap; }
-      .cols.size { text-align: right; }
-      .meta { display: none; }
-      .acts { width: 104px; justify-content: flex-end; }
-      .acts .wide { display: inline-flex; }
-      .acts .more { display: none; }
-    }
-    .empty { padding: 48px 16px; text-align: center; color: var(--muted); }
-    .empty svg.i { width: 40px; height: 40px; display: block; margin: 0 auto 8px; opacity: .6; }
-    .foot { color: var(--muted); font-size: .8125rem; text-align: center; margin: 0 0 32px; }
-
-    /* Dialogs: bottom sheet on phones, centered card on wider screens */
-    dialog { border: 0; padding: 0; background: var(--surface); color: var(--text); box-shadow: var(--shadow);
-      width: min(440px, calc(100vw - 32px)); border-radius: 18px; }
-    dialog:focus { outline: none; }
-    dialog::backdrop { background: rgb(0 0 0 / .4); }
-    @media (max-width: 600px) {
-      dialog { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 18px 18px 0 0;
-        padding-bottom: env(safe-area-inset-bottom); }
-      dialog[open] { animation: up .2s ease-out; }
-      @keyframes up { from { transform: translateY(30px); opacity: .5; } }
-    }
-    .dlg { padding: 20px; display: grid; gap: 14px; }
-    .dlg h2 { margin: 0; font-size: 1.125rem; overflow-wrap: anywhere; }
-    .dlg p { margin: 0; color: var(--muted); }
-    .dlg .head { display: flex; gap: 14px; align-items: center; }
-    .dlg .stack { display: grid; gap: 8px; }
-    .dlg .stack .btn { width: 100%; border-radius: 12px; justify-content: flex-start; }
-    .dlg .stack .btn.danger-text { color: var(--danger); }
-    .dlg .row2 { display: flex; gap: 8px; justify-content: flex-end; }
-    .dlg .row2 .btn { flex: 1; }
-    .dlg input[type=text] { height: 48px; width: 100%; padding: 0 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }
-
-    /* Toasts and upload progress */
-    .toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 50;
-      display: grid; gap: 8px; width: min(440px, calc(100vw - 32px)); pointer-events: none; }
-    .toast { background: var(--text); color: var(--bg); padding: 12px 16px; border-radius: 12px; box-shadow: var(--shadow);
-      transition: opacity .3s, transform .3s; pointer-events: auto; }
-    .toast.error { background: var(--danger); color: #fff; }
-    .toast.hide { opacity: 0; transform: translateY(8px); }
-    .progress { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
-    .progress .bar { height: 6px; border-radius: 3px; background: var(--surface-2); margin-top: 8px; overflow: hidden; }
-    .progress .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
-    .progress small { color: var(--muted); }
-
-    .drop { position: fixed; inset: 0; z-index: 40; display: none; place-items: center; background: color-mix(in srgb, var(--accent) 18%, transparent);
-      border: 3px dashed var(--accent); font-size: 1.25rem; font-weight: 600; }
-    body.dragging .drop { display: grid; }
-    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  </style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_v) }}">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -160,6 +28,9 @@
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
     <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M14 17l5-5-5-5M19 12H8"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
   </svg>
 
@@ -167,6 +38,7 @@
     <div class="wrap">
       <div class="titlebar">
         <h1>{{ breadcrumbs[-1].name if breadcrumbs else 'Files' }}</h1>
+        {% if writable %}
         <form id="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
           <input type="hidden" name="path" value="{{ rel_path }}">
           <input id="file-input" class="sr" type="file" name="files" multiple>
@@ -174,6 +46,13 @@
           <noscript><button class="btn" type="submit">Send</button></noscript>
         </form>
         <button class="btn" type="button" data-open="newfolder" title="New folder"><svg class="i"><use href="#i-plus-folder"/></svg><span class="label">New folder</span></button>
+        {% else %}
+        <span class="chip" title="Files can't be added here">Read-only</span>
+        <form id="upload-form" hidden><input type="hidden" name="path" value=""><input id="file-input" type="file" hidden></form>
+        {% endif %}
+        <form method="post" action="{{ url_for('logout') }}">
+          <button class="btn icon" type="submit" title="Sign out" aria-label="Sign out"><svg class="i"><use href="#i-logout"/></svg></button>
+        </form>
       </div>
       <nav class="crumbs" aria-label="Folder path">
         <a href="{{ url_for('index') }}" {% if not breadcrumbs %}aria-current="page"{% endif %}><svg class="i"><use href="#i-home"/></svg> Home</a>
@@ -182,7 +61,6 @@
           <a href="{{ url_for('index', path=part.path) }}" {% if loop.last %}aria-current="page"{% endif %}>{{ part.name }}</a>
         {% endfor %}
       </nav>
-      {% if items %}
       <div class="tools">
         <label class="search"><span class="sr">Search this folder</span>
           <svg class="i"><use href="#i-search"/></svg>
@@ -196,19 +74,26 @@
             <option value="kind">Type</option>
           </select>
         </label>
+        <button class="btn icon filter-btn" type="button" data-open="filters" title="Filters" aria-label="Filters"><svg class="i"><use href="#i-filter"/></svg><span class="dot" hidden></span></button>
       </div>
-      {% endif %}
     </div>
   </header>
 
   <main class="wrap">
-    <p class="summary" id="summary">
-      {{ counts.dirs }} folder{{ '' if counts.dirs == 1 else 's' }} · {{ counts.files }} file{{ '' if counts.files == 1 else 's' }}{% if counts.files %} · {{ counts.size_h }}{% endif %}
-    </p>
+    {% if folder_mark %}
+    <div class="banner">
+      <svg class="i"><use href="#i-trash"/></svg>
+      <span>{% if folder_mark.rel == rel_path %}This folder is marked for deletion.{% else %}This folder is inside “{{ folder_mark.rel }}”, which is marked for deletion.{% endif %}</span>
+      <form method="post" action="{{ url_for('restore') }}"><input type="hidden" name="path" value="{{ folder_mark.rel }}"><button class="btn" type="submit">Restore</button></form>
+    </div>
+    {% endif %}
+    <p class="summary" id="summary"></p>
     <ul class="list" id="list">
       {% for item in items %}
       <li class="row" data-name="{{ item.name }}" data-rel="{{ item.rel }}" data-dir="{{ 1 if item.is_dir else 0 }}"
           data-kind="{{ item.kind }}" data-size="{{ item.size }}" data-size-h="{{ item.size_h }}" data-mtime="{{ item.mtime }}"
+          data-hidden="{{ 1 if item.hidden else 0 }}" data-deleted="{{ 1 if item.deleted else 0 }}" data-own-mark="{{ 1 if item.own_mark else 0 }}"
+          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"
           {% if not item.is_dir %}data-open-url="{{ url_for('download', path=item.rel, inline=1) }}" data-download-url="{{ url_for('download', path=item.rel) }}"{% endif %}>
         {% if item.is_dir %}
         <a class="row-main" href="{{ url_for('index', path=item.rel) }}">
@@ -218,6 +103,7 @@
           <span class="ficon k-{{ item.kind }}"><svg class="i"><use href="#i-{{ item.kind }}"/></svg></span>
           <span class="name-wrap">
             <span class="name">{{ item.name }}</span>
+            {% if item.deleted %}<span class="badge del"></span>{% endif %}
             <span class="meta"><span class="m-size">{{ 'Folder' if item.is_dir else item.size_h }}</span> · <time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
           </span>
         {% if item.is_dir %}</a>{% else %}</button>{% endif %}
@@ -227,13 +113,19 @@
           {% if not item.is_dir %}
           <a class="btn icon wide" href="{{ url_for('download', path=item.rel) }}" title="Download" aria-label="Download {{ item.name }}"><svg class="i"><use href="#i-download"/></svg></a>
           {% endif %}
+          {% if item.own_mark %}
+          <button class="btn icon wide" type="button" data-action="restore" title="Restore" aria-label="Restore {{ item.name }}"><svg class="i"><use href="#i-restore"/></svg></button>
+          {% elif not item.deleted %}
           <button class="btn icon wide" type="button" data-action="delete" title="Delete" aria-label="Delete {{ item.name }}"><svg class="i"><use href="#i-trash"/></svg></button>
+          {% else %}
+          <span class="btn icon wide" aria-hidden="true"></span>
+          {% endif %}
           <button class="btn icon more" type="button" data-action="sheet" aria-label="Actions for {{ item.name }}"><svg class="i"><use href="#i-more"/></svg></button>
         </span>
       </li>
       {% endfor %}
     </ul>
-    <div class="empty" id="empty" {% if items %}hidden{% endif %}>
+    <div class="empty" id="empty" hidden>
       <svg class="i"><use href="#i-folder"/></svg>
       <span id="empty-text">This folder is empty. Tap Upload to add files.</span>
     </div>
@@ -250,6 +142,8 @@
         <a class="btn" id="sheet-open" href="#" target="_blank" rel="noopener"><svg class="i"><use href="#i-open"/></svg>Open</a>
         <a class="btn" id="sheet-download" href="#"><svg class="i"><use href="#i-download"/></svg>Download</a>
         <button class="btn danger-text" type="button" id="sheet-delete"><svg class="i"><use href="#i-trash"/></svg>Delete</button>
+        <button class="btn" type="button" id="sheet-restore"><svg class="i"><use href="#i-restore"/></svg>Restore</button>
+        <p class="note" id="sheet-note" hidden></p>
         <button class="btn" type="button" data-close>Cancel</button>
       </div>
     </div>
@@ -259,13 +153,26 @@
     <form class="dlg" method="post" action="{{ url_for('delete', _external=False) }}">
       <input type="hidden" name="path" id="confirm-path">
       <h2 id="confirm-title">Delete?</h2>
-      <p id="confirm-text">This can't be undone.</p>
+      <p id="confirm-text"></p>
       <div class="row2">
         <button class="btn" type="button" data-close>Cancel</button>
         <button class="btn danger" type="submit">Delete</button>
       </div>
     </form>
   </dialog>
+
+  <dialog id="filters">
+    <div class="dlg">
+      <h2>Filters</h2>
+      <label class="switch"><span><b>Show hidden files</b><small>Names starting with a dot</small></span>
+        <input type="checkbox" id="show-hidden"><i aria-hidden="true"></i></label>
+      <label class="switch"><span><b>Show deleted files</b><small>Waiting for the cleanup worker. They can still be restored.</small></span>
+        <input type="checkbox" id="show-deleted"><i aria-hidden="true"></i></label>
+      <div class="row2"><button class="btn primary" type="button" data-close>Done</button></div>
+    </div>
+  </dialog>
+
+  <form id="restore-form" method="post" action="{{ url_for('restore') }}" hidden><input type="hidden" name="path"></form>
 
   <dialog id="newfolder">
     <form class="dlg" method="post" action="{{ url_for('mkdir') }}">
@@ -289,7 +196,9 @@
   <script>
   (() => {
     const $ = (s, el = document) => el.querySelector(s);
+    const DELAY_TEXT = {{ delay_text | tojson }};
     const list = $('#list');
+    const crumbs = $('.crumbs'); crumbs.scrollLeft = crumbs.scrollWidth; // show the current folder
     const rows = [...document.querySelectorAll('.row')];
 
     // Dates in the viewer's own locale and time zone.
@@ -312,19 +221,38 @@
       const d = document.getElementById(b.dataset.open); d.showModal(); d.querySelector('input[type=text]')?.focus();
     }));
 
-    // Action sheet and delete confirmation.
-    const sheet = $('#sheet'), confirmDlg = $('#confirm');
+    // Deleted items: a badge with when the cleanup worker will remove them, or why it couldn't.
+    const humanSize = (n) => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(1) : n) + ' ' + u[i]; };
+    const purgeText = (row) => {
+      if (row.dataset.ownMark !== '1') return 'In a deleted folder';
+      if (row.dataset.error) return 'Couldn’t delete yet: ' + row.dataset.error;
+      const mins = Math.round((row.dataset.purgeAt * 1000 - Date.now()) / 60000);
+      if (mins <= 0) return 'Deleting soon';
+      return 'Deletes in ' + (mins < 60 ? mins + ' min' : Math.round(mins / 60) + ' h');
+    };
+    rows.forEach((row) => {
+      if (row.dataset.deleted !== '1') return;
+      row.classList.add('is-deleted');
+      const b = row.querySelector('.badge.del');
+      b.textContent = purgeText(row);
+      if (row.dataset.error) b.classList.add('err');
+    });
+
+    // Action sheet, delete confirmation and restore.
+    const sheet = $('#sheet'), confirmDlg = $('#confirm'), restoreForm = $('#restore-form');
     let current = null;
+    const restore = (row) => { restoreForm.elements.path.value = row.dataset.rel; restoreForm.submit(); };
     const openConfirm = (row) => {
       const dir = row.dataset.dir === '1';
       $('#confirm-path').value = row.dataset.rel;
       $('#confirm-title').textContent = `Delete “${row.dataset.name}”?`;
-      $('#confirm-text').textContent = dir ? 'The folder and everything in it will be deleted. This can’t be undone.' : 'This can’t be undone.';
+      $('#confirm-text').textContent = (dir ? 'The folder and everything in it will be hidden now' : 'It will be hidden now')
+        + ` and removed from the server in ${DELAY_TEXT}. Until then you can restore it from Filters → Show deleted.`;
       confirmDlg.showModal(); confirmDlg.focus();
     };
     const openSheet = (row) => {
       current = row;
-      const dir = row.dataset.dir === '1';
+      const dir = row.dataset.dir === '1', deleted = row.dataset.deleted === '1', own = row.dataset.ownMark === '1';
       $('#sheet-name').textContent = row.dataset.name;
       $('#sheet-meta').textContent = (dir ? 'Folder' : row.dataset.sizeH) + ' · ' + dateText(row);
       const icon = $('#sheet-icon');
@@ -332,9 +260,15 @@
       icon.querySelector('use').setAttribute('href', '#i-' + row.dataset.kind);
       $('#sheet-open').hidden = dir || row.dataset.kind === 'archive'; $('#sheet-download').hidden = dir;
       if (!dir) { $('#sheet-open').href = row.dataset.openUrl; $('#sheet-download').href = row.dataset.downloadUrl; }
+      $('#sheet-delete').hidden = deleted;
+      $('#sheet-restore').hidden = !own;
+      const note = $('#sheet-note');
+      note.hidden = !deleted;
+      note.textContent = deleted ? purgeText(row) + (own ? '' : '. Restore that folder to get it back.') : '';
       sheet.showModal(); sheet.focus();
     };
     $('#sheet-delete').addEventListener('click', () => { sheet.close(); openConfirm(current); });
+    $('#sheet-restore').addEventListener('click', () => { sheet.close(); restore(current); });
     $('#sheet-open').addEventListener('click', () => sheet.close());
     $('#sheet-download').addEventListener('click', () => sheet.close());
     list.addEventListener('click', (e) => {
@@ -343,20 +277,45 @@
       const row = btn.closest('.row');
       if (btn.dataset.action === 'sheet') openSheet(row);
       if (btn.dataset.action === 'delete') openConfirm(row);
+      if (btn.dataset.action === 'restore') restore(row);
     });
 
-    // Search and sort (folders always first). Sort choice is remembered.
-    const search = $('#search'), sort = $('#sort');
-    const emptyBox = $('#empty');
+    // What's listed: search text, plus the Filters switches for hidden and deleted items
+    // (both off by default, remembered on this device). Folders always sort first.
+    const search = $('#search'), sort = $('#sort'), emptyBox = $('#empty');
+    const showHidden = $('#show-hidden'), showDeleted = $('#show-deleted');
+    try {
+      showHidden.checked = localStorage.getItem('potato.showHidden') === '1';
+      showDeleted.checked = localStorage.getItem('potato.showDeleted') === '1';
+    } catch {}
     const applyFilter = () => {
-      const q = (search?.value || '').trim().toLowerCase();
-      let shown = 0;
-      rows.forEach((r) => { const hit = !q || r.dataset.name.toLowerCase().includes(q); r.hidden = !hit; if (hit) shown++; });
-      if (rows.length) {
-        emptyBox.hidden = shown > 0;
-        $('#empty-text').textContent = 'Nothing here matches “' + (search?.value || '') + '”.';
-      }
+      const q = search.value.trim().toLowerCase();
+      let dirs = 0, files = 0, bytes = 0, concealed = 0;
+      rows.forEach((r) => {
+        const allowed = (showHidden.checked || r.dataset.hidden !== '1') && (showDeleted.checked || r.dataset.deleted !== '1');
+        const visible = allowed && (!q || r.dataset.name.toLowerCase().includes(q));
+        r.hidden = !visible;
+        if (!allowed) concealed++;
+        if (!visible) return;
+        if (r.dataset.dir === '1') dirs++; else { files++; bytes += Number(r.dataset.size); }
+      });
+      const parts = [`${dirs} folder${dirs === 1 ? '' : 's'}`, `${files} file${files === 1 ? '' : 's'}`];
+      if (files) parts.push(humanSize(bytes));
+      if (concealed) parts.push(`${concealed} filtered out`);
+      $('#summary').textContent = parts.join(' · ');
+      $('.filter-btn .dot').hidden = !(showHidden.checked || showDeleted.checked);
+      emptyBox.hidden = dirs + files > 0;
+      $('#empty-text').textContent = q ? `Nothing here matches “${search.value}”.`
+        : concealed ? 'Only hidden or deleted items are here. Turn them on in Filters.'
+        : 'This folder is empty. Tap Upload to add files.';
     };
+    [showHidden, showDeleted].forEach((box) => box.addEventListener('change', () => {
+      try {
+        localStorage.setItem('potato.showHidden', showHidden.checked ? '1' : '0');
+        localStorage.setItem('potato.showDeleted', showDeleted.checked ? '1' : '0');
+      } catch {}
+      applyFilter();
+    }));
     const applySort = () => {
       const key = sort.value;
       const cmpName = (a, b) => a.dataset.name.localeCompare(b.dataset.name, undefined, { numeric: true, sensitivity: 'base' });
@@ -369,16 +328,15 @@
       rows.sort((a, b) => (b.dataset.dir - a.dataset.dir) || by(a, b)).forEach((r) => list.append(r));
       try { localStorage.setItem('potato.sort', key); } catch {}
     };
-    if (sort) {
-      try { sort.value = localStorage.getItem('potato.sort') || 'name'; } catch {}
-      applySort();
-      sort.addEventListener('change', applySort);
-      search.addEventListener('input', applyFilter);
-    }
+    try { sort.value = localStorage.getItem('potato.sort') || 'name'; } catch {}
+    applySort();
+    applyFilter();
+    sort.addEventListener('change', applySort);
+    search.addEventListener('input', applyFilter);
 
     // Uploads with a progress bar; works from the file picker or drag and drop.
     const form = $('#upload-form'), input = $('#file-input');
-    const human = (n) => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(1) : n) + ' ' + u[i]; };
+    const human = humanSize;
     const upload = (files) => {
       if (!files.length) return;
       const data = new FormData();
@@ -404,7 +362,7 @@
       xhr.onloadend = () => removeEventListener('beforeunload', warn);
       xhr.onload = () => {
         removeEventListener('beforeunload', warn);
-        if (xhr.status < 400) location.reload(); else { box.remove(); toast('Upload failed.', 'error'); }
+        if (xhr.status < 400 || xhr.status === 401) location.reload(); else { box.remove(); toast('Upload failed.', 'error'); }
       };
       xhr.onerror = () => { box.remove(); toast('Upload failed. Check the connection and try again.', 'error'); };
       xhr.send(data);

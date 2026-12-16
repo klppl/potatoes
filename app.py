@@ -1,12 +1,59 @@
+import hmac
 import os
+import posixpath
+import secrets
 import shutil
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+
+import db
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "change-me")
+
+
+def load_secret_key() -> str:
+    """The key that signs sign-in cookies, kept in /config so sign-ins survive a recreate.
+
+    SECRET_KEY overrides it. Without a writable /config the key is random per start.
+    """
+    if os.environ.get("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+    path = db.DB_PATH.parent / "secret_key"
+    for _ in range(2):
+        try:
+            key = path.read_text().strip()
+            if key:
+                return key
+        except FileNotFoundError:
+            pass
+        except OSError:
+            break
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)  # never replaces a key
+            with os.fdopen(fd, "x") as f:
+                f.write(secrets.token_hex(32))
+        except FileExistsError:
+            continue  # made at the same moment elsewhere: read that one
+        except OSError:
+            break
+    print("[app] /config is not writable: sign-ins end when the container restarts", flush=True)
+    return secrets.token_hex(32)
+
+
+app.secret_key = load_secret_key()
+app.config.update(
+    SESSION_COOKIE_NAME="potato_session",  # other apps on the same host must not share the cookie
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_HTTPONLY=True,
+    PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+)
+PASSWORD = os.environ.get("POTATO_PASSWORD", "")
+MAX_FAILURES, LOCKOUT_SECONDS = 10, 15 * 60
+failures: dict[str, list[float]] = {}
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
 ROOT.mkdir(parents=True, exist_ok=True)
 
@@ -52,8 +99,108 @@ def folder_arg(path: Path) -> str:
     return "" if rel == "." else rel
 
 
+def delay_text() -> str:
+    hours = db.DELETE_DELAY / 3600
+    if hours < 1:
+        minutes = round(db.DELETE_DELAY / 60)
+        return f"{minutes} minute{'' if minutes == 1 else 's'}"
+    return f"{hours:g} hour{'' if hours == 1 else 's'}"
+
+
+def save_new(upload, directory: Path, name: str) -> Path:
+    """Save an upload without ever replacing an existing file: "a.txt" becomes "a (1).txt"."""
+    stem, suffix = posixpath.splitext(name)
+    for n in range(1000):
+        candidate = directory / (name if n == 0 else f"{stem} ({n}){suffix}")
+        try:
+            with open(candidate, "xb") as out:  # "x": fails if the name is taken
+                shutil.copyfileobj(upload.stream, out, 1024 * 1024)
+            return candidate
+        except FileExistsError:
+            continue
+    raise OSError("No free file name")
+
+
+def can_write(directory: Path) -> bool:
+    """Whether uploads and new folders belong here: writable, and on a mounted volume.
+
+    Folders outside any mount live inside the container and vanish on recreate, such as
+    /data itself when only subfolders of it are mounted.
+    """
+    if not os.access(directory, os.W_OK):
+        return False
+    path = directory
+    while True:
+        if os.path.ismount(path):
+            return True
+        if path == ROOT:
+            return False
+        path = path.parent
+
+
 def wants_json() -> bool:
     return request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
+
+@app.context_processor
+def asset_version():
+    try:
+        return {"asset_v": int((Path(app.static_folder) / "app.css").stat().st_mtime)}
+    except OSError:
+        return {"asset_v": 0}
+
+
+@app.before_request
+def require_login():
+    if request.endpoint in ("login", "static") or session.get("auth"):
+        return None
+    if wants_json() or request.method != "GET":
+        return jsonify(ok=False, error="Sign in required"), 401
+    return redirect(url_for("login", next=request.full_path))
+
+
+def recent_failures(ip: str) -> list[float]:
+    now = time.monotonic()
+    times = [t for t in failures.get(ip, []) if now - t < LOCKOUT_SECONDS]
+    failures[ip] = times
+    return times
+
+
+def safe_next(target: str) -> str:
+    # Only same-site paths, never "//host" or a full URL.
+    if target.startswith("/") and not target.startswith("//") and "\\" not in target:
+        return target
+    return url_for("index")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    next_url = safe_next(request.values.get("next", ""))
+    if session.get("auth"):
+        return redirect(next_url)
+    error = None
+    status = 200
+    if request.method == "POST" and PASSWORD:
+        ip = request.remote_addr or "?"
+        if len(recent_failures(ip)) >= MAX_FAILURES:
+            error, status = "Too many wrong passwords. Try again in 15 minutes.", 429
+        elif hmac.compare_digest(request.form.get("password", "").encode(), PASSWORD.encode()):
+            failures.pop(ip, None)
+            session.clear()
+            session.permanent = True
+            session["auth"] = True
+            return redirect(next_url)
+        else:
+            failures.setdefault(ip, []).append(time.monotonic())
+            time.sleep(1)
+            error, status = "Wrong password.", 401
+    return render_template("login.html", configured=bool(PASSWORD), error=error, next=next_url), status
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
 
 
 @app.route("/")
@@ -67,8 +214,18 @@ def index():
         parts = Path(rel_path).parts if rel_path else ()
         breadcrumbs = [{"name": name, "path": "/".join(parts[:i + 1])} for i, name in enumerate(parts)]
 
+        marks = db.active_marks()
+
+        def mark_for(rel: str):
+            """The mark that makes rel deleted: its own, or one on a folder above it."""
+            while rel:
+                if rel in marks:
+                    return marks[rel]
+                rel = posixpath.dirname(rel)
+            return None
+
+        folder_mark = mark_for(rel_path)
         items = []
-        total_size = 0
         for path in directory.iterdir():
             try:
                 st = path.stat()
@@ -76,9 +233,16 @@ def index():
             except OSError:
                 continue
             modified = datetime.fromtimestamp(st.st_mtime)
+            rel = relative(path)
+            mark = mark_for(rel)
             items.append({
                 "name": path.name,
-                "rel": relative(path),
+                "rel": rel,
+                "hidden": path.name.startswith("."),
+                "deleted": mark is not None,
+                "own_mark": rel in marks,
+                "purge_at": mark["next_try"] if mark else 0,
+                "mark_error": (mark["last_error"] or "") if mark else "",
                 "is_dir": is_dir,
                 "kind": "folder" if is_dir else kind_of(path),
                 "size": 0 if is_dir else st.st_size,
@@ -87,13 +251,10 @@ def index():
                 "mtime_iso": modified.isoformat(timespec="minutes"),
                 "mtime_text": modified.strftime("%b %d, %Y %H:%M"),
             })
-            if not is_dir:
-                total_size += st.st_size
         items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
-        n_dirs = sum(1 for i in items if i["is_dir"])
-        counts = {"dirs": n_dirs, "files": len(items) - n_dirs, "size_h": human_size(total_size)}
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
-                               items=items, counts=counts)
+                               items=items, folder_mark=folder_mark, delay_text=delay_text(),
+                               writable=can_write(directory))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")
         return redirect(url_for("index"))
@@ -117,12 +278,12 @@ def upload():
     saved = 0
     try:
         directory = safe_path(folder)
-        if not directory.is_dir():
-            raise ValueError("Invalid directory")
+        if not directory.is_dir() or not can_write(directory):
+            raise ValueError("Not a writable folder")
         for upload in request.files.getlist("files"):
-            if upload.filename:
-                destination = safe_path((Path(relative(directory)) / Path(upload.filename).name).as_posix())
-                upload.save(destination)
+            name = Path(upload.filename or "").name
+            if name and name not in (".", ".."):
+                save_new(upload, directory, name)
                 saved += 1
         if not saved:
             raise ValueError("No files")
@@ -141,6 +302,8 @@ def mkdir():
     folder = request.form.get("path", "")
     try:
         parent = safe_path(folder)
+        if not can_write(parent):
+            raise ValueError("Not a writable folder")
         name = Path(request.form.get("name", "").strip()).name
         if not name or name in (".", ".."):
             raise ValueError("Invalid name")
@@ -155,21 +318,39 @@ def mkdir():
 
 @app.route("/delete", methods=["POST"])
 def delete():
+    """Mark an item for deletion. Only worker.py removes it, after the delay."""
+    rel_in = request.form.get("path", "")
     back = ""
     try:
-        path = safe_path(request.form.get("path", ""))
-        if path == ROOT:
-            raise ValueError("Cannot delete root")
-        back = folder_arg(path.parent)
-        if path.is_dir():
-            shutil.rmtree(path)
-        elif path.is_file():
-            path.unlink()
-        else:
+        parent = safe_path(posixpath.dirname(rel_in))
+        back = folder_arg(parent)
+        name = posixpath.basename(rel_in)
+        path = parent / name
+        if not name or name in (".", "..") or not (path.exists() or path.is_symlink()):
             raise ValueError("Not found")
-        flash(f"Deleted “{path.name}”.", "success")
+        st = path.stat() if path.exists() else path.lstat()
+        db.mark(relative(path), path.is_dir() and not path.is_symlink(), st.st_size, int(st.st_mtime))
+        flash(f"“{name}” will be deleted in {delay_text()}. Until then you can restore it: "
+              "Filters → Show deleted.", "success")
     except (ValueError, OSError):
-        flash("Could not delete item.", "error")
+        flash("Could not delete that item.", "error")
+    return redirect(url_for("index", path=back))
+
+
+@app.route("/restore", methods=["POST"])
+def restore():
+    rel = request.form.get("path", "")
+    back = posixpath.dirname(rel)
+    marks = db.active_marks()
+    parent = posixpath.dirname(rel)
+    while parent and parent not in marks:
+        parent = posixpath.dirname(parent)
+    if db.unmark(rel):
+        flash(f"Restored “{posixpath.basename(rel)}”.", "success")
+    elif parent:
+        flash(f"It's inside “{parent}”, which is marked for deletion. Restore that folder instead.", "error")
+    else:
+        flash("Could not restore that item. The cleanup worker may already be removing it.", "error")
     return redirect(url_for("index", path=back))
 
 

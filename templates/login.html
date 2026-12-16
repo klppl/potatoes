@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Files">
+  <title>Sign in · Files</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_v) }}">
+</head>
+<body>
+  <main class="login">
+    <form class="card" method="post" action="{{ url_for('login') }}">
+      <div class="brand">
+        <span class="ficon k-folder"><svg class="i" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+        <h1>Files</h1>
+      </div>
+      {% if not configured %}
+        <p class="error">No password is set, so sign-in is turned off. Set the POTATO_PASSWORD variable on the container.</p>
+      {% else %}
+        {% if error %}<p class="error" role="alert">{{ error }}</p>{% else %}<p>Enter the password to continue.</p>{% endif %}
+        <input type="hidden" name="next" value="{{ next }}">
+        <input type="text" name="username" value="potato" autocomplete="username" hidden>
+        <label class="sr" for="password">Password</label>
+        <input id="password" type="password" name="password" placeholder="Password" autocomplete="current-password" required autofocus>
+        <button class="btn primary" type="submit">Sign in</button>
+      {% endif %}
+    </form>
+  </main>
+</body>
+</html>
