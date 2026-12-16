@@ -4,18 +4,17 @@ A small web file manager for one folder, built for phones and tablets.
 
 ## Run with Docker
 
-Build the Docker image:
-
-```sh
-docker build -t potato .
-```
-
-Start the container, with the folder to manage mounted at `/data`:
+Every push to `main` builds the image with GitHub Actions and publishes it as
+`ghcr.io/stlxiii/potato:latest`. Start the container, with the folder to manage mounted at
+`/data`:
 
 ```sh
 docker run -d --name potato -p 5000:5000 -e POTATO_PASSWORD=choose-a-password \
-  -v /path/to/files:/data -v /path/to/potato-config:/config potato
+  -v /path/to/files:/data -v /path/to/potato-config:/config ghcr.io/stlxiii/potato:latest
 ```
+
+To try local changes, build the image yourself with `docker build -t potato .` and run
+`potato` in place of the published name.
 
 Then open http://localhost:5000 and sign in with that password.
 
