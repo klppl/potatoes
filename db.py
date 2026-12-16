@@ -69,3 +69,22 @@ def active_marks() -> dict[str, sqlite3.Row]:
             f"SELECT * FROM marks WHERE status IN ({','.join('?' * len(ACTIVE))})", ACTIVE
         ).fetchall()
     return {row["rel"]: row for row in rows}
+
+
+def queue() -> list[sqlite3.Row]:
+    """Everything waiting for the worker, soonest first."""
+    with connect() as conn:
+        return conn.execute(
+            f"SELECT * FROM marks WHERE status IN ({','.join('?' * len(ACTIVE))}) ORDER BY next_try, rel", ACTIVE
+        ).fetchall()
+
+
+def expedite(rel: str | None = None) -> int:
+    """Make marked items due now (one, or all when rel is None). The worker still does the deleting."""
+    now = int(time.time())
+    with connect() as conn:
+        if rel is None:
+            cur = conn.execute("UPDATE marks SET next_try = ? WHERE status = 'pending'", (now,))
+        else:
+            cur = conn.execute("UPDATE marks SET next_try = ? WHERE status = 'pending' AND rel = ?", (now, rel))
+        return cur.rowcount

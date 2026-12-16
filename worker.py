@@ -15,7 +15,7 @@ from pathlib import Path
 import db
 
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
-POLL_SECONDS = int(os.environ.get("POTATO_WORKER_POLL_SECONDS", "30"))
+POLL_SECONDS = int(os.environ.get("POTATO_WORKER_POLL_SECONDS", "5"))
 KEEP_HISTORY_DAYS = 30
 
 

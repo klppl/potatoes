@@ -50,6 +50,7 @@
         <span class="chip" title="Files can't be added here">Read-only</span>
         <form id="upload-form" hidden><input type="hidden" name="path" value=""><input id="file-input" type="file" hidden></form>
         {% endif %}
+        <button class="btn icon trash-btn" type="button" id="trash-btn" title="Scheduled for deletion" aria-label="Scheduled for deletion"><svg class="i"><use href="#i-trash"/></svg><span class="count" id="trash-count"{% if not trash_count %} hidden{% endif %}>{{ trash_count }}</span></button>
         <form method="post" action="{{ url_for('logout') }}">
           <button class="btn icon" type="submit" title="Sign out" aria-label="Sign out"><svg class="i"><use href="#i-logout"/></svg></button>
         </form>
@@ -169,6 +170,29 @@
       <label class="switch"><span><b>Show deleted files</b><small>Waiting for the cleanup worker. They can still be restored.</small></span>
         <input type="checkbox" id="show-deleted"><i aria-hidden="true"></i></label>
       <div class="row2"><button class="btn primary" type="button" data-close>Done</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="trash" tabindex="-1">
+    <div class="dlg">
+      <h2>Scheduled for deletion</h2>
+      <p id="trash-sub">Loading…</p>
+      <ul class="tlist" id="trash-list"></ul>
+      <div class="row2">
+        <button class="btn" type="button" data-close>Done</button>
+        <button class="btn danger" type="button" id="trash-all" hidden>Delete all now</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="confirm-now" tabindex="-1">
+    <div class="dlg">
+      <h2 id="now-title"></h2>
+      <p id="now-text"></p>
+      <div class="row2">
+        <button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn danger" type="button" id="now-go">Delete now</button>
+      </div>
     </div>
   </dialog>
 
@@ -333,6 +357,96 @@
     applyFilter();
     sort.addEventListener('change', applySort);
     search.addEventListener('input', applyFilter);
+
+    // Trash: everything waiting for the cleanup worker, with Restore, Delete now and Delete all now.
+    // "Delete now" only makes an item due; the worker removes it within a few seconds.
+    const trashDlg = $('#trash'), trashList = $('#trash-list'), trashAll = $('#trash-all'), nowDlg = $('#confirm-now');
+    let trashChanged = false, trashTimer = null, trashItems = [], nowAction = null;
+    const post = async (url, fields) => {
+      const res = await fetch(url, { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' }, body: new URLSearchParams(fields) });
+      if (res.status === 401) { location.reload(); return null; }
+      return res.json().catch(() => ({ ok: false }));
+    };
+    const until = (secs) => { const m = Math.max(1, Math.round(secs / 60)); return m < 60 ? m + ' min' : Math.round(m / 60) + ' h'; };
+    const trashState = (it, now) => {
+      if (it.status === 'deleting') return ['Deleting…', 'busy'];
+      if (it.next_try <= now) return ['Deleting in a few seconds…', 'busy'];
+      if (it.error) return [`Couldn’t delete: ${it.error}. Next try in ${until(it.next_try - now)}.`, 'err'];
+      return ['Deletes in ' + until(it.next_try - now), ''];
+    };
+    const renderTrash = (data) => {
+      const known = new Set(trashItems.map((i) => i.rel));
+      if (trashItems.length && data.items.some((i) => !known.has(i.rel)) || data.items.length < trashItems.length) trashChanged = true;
+      trashItems = data.items;
+      const n = trashItems.length;
+      $('#trash-count').textContent = n; $('#trash-count').hidden = !n;
+      $('#trash-sub').textContent = n ? `${n} item${n === 1 ? '' : 's'} waiting for the cleanup worker. Restore anything you want to keep.`
+        : 'Nothing is waiting to be deleted.';
+      trashAll.hidden = !trashItems.some((i) => i.status === 'pending' && i.next_try > data.now);
+      trashList.replaceChildren(...trashItems.map((it) => {
+        const li = document.createElement('li');
+        const [text, cls] = trashState(it, data.now);
+        li.innerHTML = '<span class="ficon"><svg class="i"><use/></svg></span><span class="t"><b></b><small class="where"></small><small class="state"></small></span><span class="ta"></span>';
+        li.querySelector('.ficon').classList.add(it.is_dir ? 'k-folder' : 'k-file');
+        li.querySelector('use').setAttribute('href', it.is_dir ? '#i-folder' : '#i-file');
+        li.querySelector('b').textContent = it.name;
+        li.querySelector('.where').textContent = (it.folder || 'Home') + (it.size_h ? ' · ' + it.size_h : '');
+        const st = li.querySelector('.state'); st.textContent = text; if (cls) st.classList.add(cls);
+        if (it.status === 'pending') {
+          const acts = li.querySelector('.ta');
+          const restoreBtn = document.createElement('button');
+          restoreBtn.className = 'btn icon'; restoreBtn.type = 'button'; restoreBtn.title = 'Restore';
+          restoreBtn.setAttribute('aria-label', 'Restore ' + it.name);
+          restoreBtn.innerHTML = '<svg class="i"><use href="#i-restore"/></svg>';
+          restoreBtn.addEventListener('click', async () => {
+            const r = await post({{ url_for('restore') | tojson }}, { path: it.rel });
+            if (!r) return;
+            if (r.ok) trashChanged = true; else toast(r.message || 'Could not restore that item.', 'error');
+            loadTrash();
+          });
+          acts.append(restoreBtn);
+          if (it.next_try > data.now) {
+            const nowBtn = document.createElement('button');
+            nowBtn.className = 'btn danger-text'; nowBtn.type = 'button'; nowBtn.textContent = 'Delete now';
+            nowBtn.addEventListener('click', () => askNow(it));
+            acts.append(nowBtn);
+          }
+        }
+        return li;
+      }));
+      clearTimeout(trashTimer);
+      // Keep it current while the worker is busy with something.
+      if (trashDlg.open && trashItems.some((i) => i.status === 'deleting' || i.next_try <= data.now)) trashTimer = setTimeout(loadTrash, 2000);
+    };
+    const loadTrash = async () => {
+      try {
+        const res = await fetch({{ url_for('trash') | tojson }}, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+        if (res.status === 401) { location.reload(); return; }
+        renderTrash(await res.json());
+      } catch { $('#trash-sub').textContent = 'Couldn’t load the list. Check the connection and try again.'; }
+    };
+    const askNow = (it) => {
+      const n = trashItems.filter((i) => i.status === 'pending').length;
+      $('#now-title').textContent = it ? `Delete “${it.name}” now?` : `Delete all ${n} item${n === 1 ? '' : 's'} now?`;
+      $('#now-text').textContent = (it ? (it.is_dir ? 'The folder and everything in it' : 'It') : 'Everything in the list')
+        + ' will be removed from the server in a few seconds. This can’t be undone.';
+      nowAction = it ? { path: it.rel } : { all: '1' };
+      nowDlg.showModal(); nowDlg.focus();
+    };
+    $('#now-go').addEventListener('click', async () => {
+      nowDlg.close();
+      const r = await post({{ url_for('delete_now') | tojson }}, nowAction);
+      if (r && !r.ok) toast('Nothing was changed. It may already be deleting.', 'error');
+      trashChanged = true;
+      loadTrash();
+    });
+    trashAll.addEventListener('click', () => askNow(null));
+    $('#trash-btn').addEventListener('click', () => {
+      trashItems = []; trashChanged = false;
+      trashDlg.showModal(); trashDlg.focus(); loadTrash();
+    });
+    // The file list may be out of date after changes in the trash: reload it.
+    trashDlg.addEventListener('close', () => { clearTimeout(trashTimer); if (trashChanged) location.reload(); });
 
     // Uploads with a progress bar; works from the file picker or drag and drop.
     const form = $('#upload-form'), input = $('#file-input');

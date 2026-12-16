@@ -263,7 +263,7 @@ def index():
         items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
-                               writable=can_write(directory))
+                               writable=can_write(directory), trash_count=len(marks))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")
         return redirect(url_for("index"))
@@ -355,12 +355,45 @@ def restore():
     while parent and parent not in marks:
         parent = posixpath.dirname(parent)
     if db.unmark(rel):
-        flash(f"Restored “{posixpath.basename(rel)}”.", "success")
+        ok, message = True, f"Restored “{posixpath.basename(rel)}”."
     elif parent:
-        flash(f"It's inside “{parent}”, which is marked for deletion. Restore that folder instead.", "error")
+        ok, message = False, f"It's inside “{parent}”, which is marked for deletion. Restore that folder instead."
     else:
-        flash("Could not restore that item. The cleanup worker may already be removing it.", "error")
+        ok, message = False, "Could not restore that item. The cleanup worker may already be removing it."
+    if wants_json():
+        return jsonify(ok=ok, message=message), (200 if ok else 409)
+    flash(message, "success" if ok else "error")
     return redirect(url_for("index", path=back))
+
+
+@app.route("/trash")
+def trash():
+    """What's waiting for the cleanup worker, for the trash list."""
+    items = []
+    for row in db.queue():
+        rel = row["rel"]
+        items.append({
+            "rel": rel,
+            "name": posixpath.basename(rel),
+            "folder": posixpath.dirname(rel),
+            "is_dir": bool(row["is_dir"]),
+            "size_h": "" if row["is_dir"] else human_size(row["size"]),
+            "status": row["status"],
+            "next_try": row["next_try"],
+            "attempts": row["attempts"],
+            "error": row["last_error"] or "",
+        })
+    return jsonify(ok=True, now=int(time.time()), items=items)
+
+
+@app.route("/trash/now", methods=["POST"])
+def delete_now():
+    """Make one marked item (path) or all of them (all=1) due now. worker.py deletes them."""
+    if request.form.get("all") == "1":
+        count = db.expedite()
+    else:
+        count = db.expedite(request.form.get("path", ""))
+    return jsonify(ok=count > 0, count=count), (200 if count else 409)
 
 
 if __name__ == "__main__":

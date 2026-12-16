@@ -172,3 +172,29 @@ body.dragging .drop { display: grid; }
 .switch input:focus-visible + i { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
 .chip { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 999px; font-size: .8125rem; font-weight: 600;
   color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); white-space: nowrap; }
+
+/* Trash: what's scheduled for deletion */
+.trash-btn { position: relative; }
+.trash-btn .count { position: absolute; top: 2px; right: 0; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: var(--danger); color: #fff; font-size: .6875rem; font-weight: 700; line-height: 18px; text-align: center;
+  box-shadow: 0 0 0 2px var(--bg); }
+#trash { width: min(560px, calc(100vw - 32px)); }
+@media (max-width: 600px) { #trash { width: 100vw; } }
+.tlist { list-style: none; margin: 0; padding: 0; max-height: min(60vh, 520px); overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--border); border-radius: 12px; }
+.tlist:empty { display: none; }
+.tlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.tlist li:first-child { border-top: 0; }
+.tlist .ficon { width: 36px; height: 36px; }
+.tlist .t { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.tlist b { font-weight: 600; overflow-wrap: anywhere; }
+.tlist small { color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.tlist .state { color: var(--muted); }
+.tlist .state.err { color: #b45309; }
+.tlist .state.busy { color: var(--muted); font-style: italic; }
+@media (prefers-color-scheme: dark) { .tlist .state.err { color: #fbbf24; } }
+.tlist .ta { display: flex; gap: 6px; margin-left: auto; }
+.tlist .ta .btn { min-height: 38px; }
+.tlist .ta .btn.icon { width: 38px; }
+.tlist .ta .btn.danger-text { color: var(--danger); padding: 0 14px; }
+@media (max-width: 600px) { .tlist .ta { width: 100%; padding-left: 48px; } .tlist .ta .btn.danger-text { flex: 1; } }

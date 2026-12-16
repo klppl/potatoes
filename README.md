@@ -27,7 +27,7 @@ Then open http://localhost:5000 and sign in with that password.
 | `DATA_ROOT` | Folder to manage inside the container. Default `/data`. |
 | `POTATO_DB` | Database of items marked for deletion. Default `/config/potato.db`; mount `/config` so it survives a recreate. |
 | `POTATO_DELETE_DELAY_HOURS` | How long a deleted item waits before the cleanup worker removes it. Default `24`. |
-| `POTATO_WORKER_POLL_SECONDS` | How often the worker checks for items to remove. Default `30`. |
+| `POTATO_WORKER_POLL_SECONDS` | How often the worker checks for items to remove. Default `5`. |
 
 Sign-ins last 30 days. Ten wrong passwords from one address lock it out for 15 minutes.
 
@@ -41,6 +41,9 @@ same size and modification time); otherwise it skips it. If removing fails, for 
 read-only mount, it keeps the mark and retries with a growing wait, up to an hour.
 
 Until the worker removes an item, it can be restored: Filters → Show deleted, then Restore.
+The trash button at the top right lists everything scheduled for deletion, with Restore,
+Delete now and Delete all now. Delete now only makes the item due; the worker still does the
+deleting, with the same checks, within a few seconds.
 Filters also has a switch for hidden files (names starting with a dot).
 
 `run.py` starts the web app (served by gunicorn: one process, 16 threads; add options in
