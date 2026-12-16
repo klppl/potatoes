@@ -3,6 +3,7 @@ import os
 import posixpath
 import secrets
 import shutil
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -54,6 +55,7 @@ app.config.update(
 PASSWORD = os.environ.get("POTATO_PASSWORD", "")
 MAX_FAILURES, LOCKOUT_SECONDS = 10, 15 * 60
 failures: dict[str, list[float]] = {}
+failures_lock = threading.Lock()  # gunicorn serves requests on several threads
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
 ROOT.mkdir(parents=True, exist_ok=True)
 
@@ -182,16 +184,23 @@ def login():
     status = 200
     if request.method == "POST" and PASSWORD:
         ip = request.remote_addr or "?"
-        if len(recent_failures(ip)) >= MAX_FAILURES:
+        with failures_lock:
+            locked = len(recent_failures(ip)) >= MAX_FAILURES
+            correct = not locked and hmac.compare_digest(
+                request.form.get("password", "").encode(), PASSWORD.encode()
+            )
+            if correct:
+                failures.pop(ip, None)
+            elif not locked:
+                failures.setdefault(ip, []).append(time.monotonic())
+        if locked:
             error, status = "Too many wrong passwords. Try again in 15 minutes.", 429
-        elif hmac.compare_digest(request.form.get("password", "").encode(), PASSWORD.encode()):
-            failures.pop(ip, None)
+        elif correct:
             session.clear()
             session.permanent = True
             session["auth"] = True
             return redirect(next_url)
         else:
-            failures.setdefault(ip, []).append(time.monotonic())
             time.sleep(1)
             error, status = "Wrong password.", 401
     return render_template("login.html", configured=bool(PASSWORD), error=error, next=next_url), status
@@ -355,4 +364,5 @@ def restore():
 
 
 if __name__ == "__main__":
+    # Local development only; the container serves the app with gunicorn (see run.py).
     app.run(host="0.0.0.0", port=5000)

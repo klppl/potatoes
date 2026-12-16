@@ -44,7 +44,8 @@ read-only mount, it keeps the mark and retries with a growing wait, up to an hou
 Until the worker removes an item, it can be restored: Filters → Show deleted, then Restore.
 Filters also has a switch for hidden files (names starting with a dot).
 
-`run.py` starts the web app and the worker together and stops the container if either exits.
+`run.py` starts the web app (served by gunicorn: one process, 16 threads; add options in
+`GUNICORN_CMD_ARGS`) and the worker together and stops the container if either exits.
 `check_delete_isolation.py` runs during `docker build` and fails the build if delete, move
 or overwrite calls appear anywhere but `worker.py`. Uploads never overwrite: a name that is
 taken gets a number, as in `file (1).txt`.

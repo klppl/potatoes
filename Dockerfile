@@ -6,7 +6,7 @@ ENV DATA_ROOT=/data
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir flask
+RUN pip install --no-cache-dir flask gunicorn
 
 COPY app.py db.py worker.py run.py check_delete_isolation.py ./
 COPY templates templates
