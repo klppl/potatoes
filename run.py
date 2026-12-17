@@ -43,9 +43,9 @@ def classify(source: str, text: str) -> tuple[str, str]:
     level = "info"
     if source == "worker":
         text = WORKER_PREFIX.sub("", text)
-        if text.startswith("deleted"):
+        if text.startswith(("deleted", "copied", "moved")):
             level = "ok"
-        elif text.startswith(("could not", "skipped")):
+        elif text.startswith(("could not", "skipped", "cancelled")) or "interrupted by a restart" in text:
             level = "warn"
     else:
         match = GUNICORN_PREFIX.match(text)

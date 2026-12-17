@@ -46,6 +46,18 @@ Delete now and Delete all now. Delete now only makes the item due; the worker st
 deleting, with the same checks, within a few seconds.
 Filters also has a switch for hidden files (names starting with a dot).
 
+## Copy and move
+
+Tap the Select button (next to Filters), pick files and folders, then Copy, Move or
+Delete them together. Single files also have Copy to… and Move to… in their action sheet.
+A folder picker lets you choose where; only folders on a writable mount can be chosen.
+
+The web app only queues the job; `worker.py` carries it out in the background, with a
+progress card and Cancel. Nothing is overwritten: a taken name gets a number. A move
+within one mount is an instant rename. Between mounts (Movies → TV, say) it is a copy,
+checked file by file, after which the original goes to the trash for the usual delay.
+Items marked for deletion are left out of copies. A cancelled or failed copy is cleaned up.
+
 The Log button at the top shows what potato logged, newest first: the worker's deletes,
 skips and errors, and the web app's sign-ins, uploads, marks and restores. `run.py` keeps
 a copy of everything both processes print in the database (the last 20,000 lines, up to 30

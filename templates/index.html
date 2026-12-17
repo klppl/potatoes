@@ -32,6 +32,10 @@
     <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7"/></symbol>
     <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
     <symbol id="i-log" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+    <symbol id="i-select" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-move" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM10 13h6M13.5 10.5 16 13l-2.5 2.5"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
   </svg>
 
@@ -67,7 +71,7 @@
       <div class="tools">
         <label class="search"><span class="sr">Search this folder</span>
           <svg class="i"><use href="#i-search"/></svg>
-          <input id="search" type="search" placeholder="Search this folder" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+          <input id="search" type="search" placeholder="Search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
         </label>
         <label><span class="sr">Sort by</span>
           <select id="sort">
@@ -78,6 +82,7 @@
           </select>
         </label>
         <button class="btn icon filter-btn" type="button" data-open="filters" title="Filters" aria-label="Filters"><svg class="i"><use href="#i-filter"/></svg><span class="dot" hidden></span></button>
+        <button class="btn icon select-btn" type="button" id="select-btn" title="Select" aria-label="Select" aria-pressed="false"><svg class="i"><use href="#i-select"/></svg></button>
       </div>
     </div>
   </header>
@@ -103,6 +108,7 @@
         {% else %}
         <button class="row-main" type="button" data-action="sheet">
         {% endif %}
+          <span class="pick" aria-hidden="true"><svg class="i"><use href="#i-check"/></svg></span>
           <span class="ficon k-{{ item.kind }}"><svg class="i"><use href="#i-{{ item.kind }}"/></svg></span>
           <span class="name-wrap">
             <span class="name">{{ item.name }}</span>
@@ -144,6 +150,8 @@
       <div class="stack">
         <a class="btn" id="sheet-open" href="#" target="_blank" rel="noopener"><svg class="i"><use href="#i-open"/></svg>Open</a>
         <a class="btn" id="sheet-download" href="#"><svg class="i"><use href="#i-download"/></svg>Download</a>
+        <button class="btn" type="button" id="sheet-copy"><svg class="i"><use href="#i-copy"/></svg>Copy to…</button>
+        <button class="btn" type="button" id="sheet-move"><svg class="i"><use href="#i-move"/></svg>Move to…</button>
         <button class="btn danger-text" type="button" id="sheet-delete"><svg class="i"><use href="#i-trash"/></svg>Delete</button>
         <button class="btn" type="button" id="sheet-restore"><svg class="i"><use href="#i-restore"/></svg>Restore</button>
         <p class="note" id="sheet-note" hidden></p>
@@ -154,7 +162,7 @@
 
   <dialog id="confirm" tabindex="-1">
     <form class="dlg" method="post" action="{{ url_for('delete', _external=False) }}">
-      <input type="hidden" name="path" id="confirm-path">
+      <span id="confirm-paths" hidden></span>
       <h2 id="confirm-title">Delete?</h2>
       <p id="confirm-text"></p>
       <div class="row2">
@@ -172,6 +180,34 @@
       <label class="switch"><span><b>Show deleted files</b><small>Waiting for the cleanup worker. They can still be restored.</small></span>
         <input type="checkbox" id="show-deleted"><i aria-hidden="true"></i></label>
       <div class="row2"><button class="btn primary" type="button" data-close>Done</button></div>
+    </div>
+  </dialog>
+
+  <div class="selbar" id="selbar" hidden>
+    <div class="wrap">
+      <div class="selinfo">
+        <b id="sel-count">Tap items to select</b>
+        <button class="linkbtn" type="button" id="sel-all">Select all</button>
+        <button class="btn" type="button" id="sel-done">Done</button>
+      </div>
+      <div class="selacts">
+        <button class="btn" type="button" id="sel-copy" disabled><svg class="i"><use href="#i-copy"/></svg>Copy</button>
+        <button class="btn" type="button" id="sel-move" disabled><svg class="i"><use href="#i-move"/></svg>Move</button>
+        <button class="btn danger-text" type="button" id="sel-delete" disabled><svg class="i"><use href="#i-trash"/></svg>Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <dialog id="picker" tabindex="-1">
+    <div class="dlg">
+      <h2 id="picker-title">Copy to…</h2>
+      <nav class="pcrumbs" id="picker-crumbs" aria-label="Folder path"></nav>
+      <ul class="plist" id="picker-list"></ul>
+      <p class="note" id="picker-note"></p>
+      <div class="row2">
+        <button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn primary" type="button" id="picker-go">Copy here</button>
+      </div>
     </div>
   </dialog>
 
@@ -226,6 +262,10 @@
     const list = $('#list');
     const crumbs = $('.crumbs'); crumbs.scrollLeft = crumbs.scrollWidth; // show the current folder
     const rows = [...document.querySelectorAll('.row')];
+    const CURRENT = {{ rel_path | tojson }};
+    const XHR = { 'X-Requested-With': 'XMLHttpRequest' };
+    const selected = new Set();
+    let selecting = false;
 
     // Dates in the viewer's own locale and time zone.
     const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -268,12 +308,17 @@
     const sheet = $('#sheet'), confirmDlg = $('#confirm'), restoreForm = $('#restore-form');
     let current = null;
     const restore = (row) => { restoreForm.elements.path.value = row.dataset.rel; restoreForm.submit(); };
-    const openConfirm = (row) => {
-      const dir = row.dataset.dir === '1';
-      $('#confirm-path').value = row.dataset.rel;
-      $('#confirm-title').textContent = `Delete “${row.dataset.name}”?`;
-      $('#confirm-text').textContent = (dir ? 'The folder and everything in it will be hidden now' : 'It will be hidden now')
-        + ` and removed from the server in ${DELAY_TEXT}. Until then you can restore it from Filters → Show deleted.`;
+    const openConfirm = (chosen) => {
+      $('#confirm-paths').replaceChildren(...chosen.map((r) => Object.assign(document.createElement('input'), { type: 'hidden', name: 'path', value: r.dataset.rel })));
+      if (chosen.length === 1) {
+        const row = chosen[0], dir = row.dataset.dir === '1';
+        $('#confirm-title').textContent = `Delete “${row.dataset.name}”?`;
+        $('#confirm-text').textContent = (dir ? 'The folder and everything in it will be hidden now' : 'It will be hidden now')
+          + ` and removed from the server in ${DELAY_TEXT}. Until then you can restore it from the trash.`;
+      } else {
+        $('#confirm-title').textContent = `Delete ${chosen.length} items?`;
+        $('#confirm-text').textContent = `They will be hidden now and removed from the server in ${DELAY_TEXT}. Until then you can restore them from the trash.`;
+      }
       confirmDlg.showModal(); confirmDlg.focus();
     };
     const openSheet = (row) => {
@@ -287,13 +332,16 @@
       $('#sheet-open').hidden = dir || row.dataset.kind === 'archive'; $('#sheet-download').hidden = dir;
       if (!dir) { $('#sheet-open').href = row.dataset.openUrl; $('#sheet-download').href = row.dataset.downloadUrl; }
       $('#sheet-delete').hidden = deleted;
+      $('#sheet-copy').hidden = deleted; $('#sheet-move').hidden = deleted;
       $('#sheet-restore').hidden = !own;
       const note = $('#sheet-note');
       note.hidden = !deleted;
       note.textContent = deleted ? purgeText(row) + (own ? '' : '. Restore that folder to get it back.') : '';
       sheet.showModal(); sheet.focus();
     };
-    $('#sheet-delete').addEventListener('click', () => { sheet.close(); openConfirm(current); });
+    $('#sheet-delete').addEventListener('click', () => { sheet.close(); openConfirm([current]); });
+    $('#sheet-copy').addEventListener('click', () => { sheet.close(); openPicker('copy', [current]); });
+    $('#sheet-move').addEventListener('click', () => { sheet.close(); openPicker('move', [current]); });
     $('#sheet-restore').addEventListener('click', () => { sheet.close(); restore(current); });
     $('#sheet-open').addEventListener('click', () => sheet.close());
     $('#sheet-download').addEventListener('click', () => sheet.close());
@@ -302,7 +350,7 @@
       if (!btn) return;
       const row = btn.closest('.row');
       if (btn.dataset.action === 'sheet') openSheet(row);
-      if (btn.dataset.action === 'delete') openConfirm(row);
+      if (btn.dataset.action === 'delete') openConfirm([row]);
       if (btn.dataset.action === 'restore') restore(row);
     });
 
@@ -325,6 +373,8 @@
         if (!visible) return;
         if (r.dataset.dir === '1') dirs++; else { files++; bytes += Number(r.dataset.size); }
       });
+      selected.forEach((r) => { if (r.hidden) { selected.delete(r); r.classList.remove('selected'); } });
+      if (selecting) updateSel();
       const parts = [`${dirs} folder${dirs === 1 ? '' : 's'}`, `${files} file${files === 1 ? '' : 's'}`];
       if (files) parts.push(humanSize(bytes));
       if (concealed) parts.push(`${concealed} filtered out`);
@@ -359,6 +409,177 @@
     applyFilter();
     sort.addEventListener('change', applySort);
     search.addEventListener('input', applyFilter);
+
+    // Select mode: tap rows to pick them, then copy, move or delete them together.
+    // Deleted items can't be picked. Tapping a row selects it instead of opening it.
+    const selbar = $('#selbar'), selectBtn = $('#select-btn');
+    const selectable = (r) => r.dataset.deleted !== '1';
+    function updateSel() {
+      const n = selected.size;
+      $('#sel-count').textContent = n ? `${n} selected` : 'Tap items to select';
+      ['#sel-copy', '#sel-move', '#sel-delete'].forEach((id) => { $(id).disabled = !n; });
+      const vis = rows.filter((r) => !r.hidden && selectable(r));
+      $('#sel-all').hidden = !vis.length;
+      $('#sel-all').textContent = vis.length && vis.every((r) => selected.has(r)) ? 'Select none' : 'Select all';
+    }
+    const pick = (r, on) => { if (on) { selected.add(r); r.classList.add('selected'); } else { selected.delete(r); r.classList.remove('selected'); } };
+    const setSelecting = (on) => {
+      selecting = on;
+      document.body.classList.toggle('selecting', on);
+      selbar.hidden = !on;
+      selectBtn.setAttribute('aria-pressed', on);
+      if (!on) [...selected].forEach((r) => pick(r, false));
+      updateSel();
+    };
+    selectBtn.addEventListener('click', () => setSelecting(!selecting));
+    $('#sel-done').addEventListener('click', () => setSelecting(false));
+    $('#sel-all').addEventListener('click', () => {
+      const vis = rows.filter((r) => !r.hidden && selectable(r));
+      const all = vis.every((r) => selected.has(r));
+      vis.forEach((r) => pick(r, !all));
+      updateSel();
+    });
+    list.addEventListener('click', (e) => {
+      if (!selecting) return;
+      const row = e.target.closest('.row');
+      if (!row) return;
+      e.preventDefault(); e.stopPropagation();
+      if (selectable(row)) { pick(row, !selected.has(row)); updateSel(); }
+    }, true);
+    const chosen = () => rows.filter((r) => selected.has(r));
+    $('#sel-copy').addEventListener('click', () => openPicker('copy', chosen()));
+    $('#sel-move').addEventListener('click', () => openPicker('move', chosen()));
+    $('#sel-delete').addEventListener('click', () => openConfirm(chosen()));
+
+    // Folder picker for copy and move. It starts in this folder; only folders where files
+    // can be added can be chosen.
+    const picker = $('#picker'), pickGo = $('#picker-go');
+    let pickKind = 'copy', pickRows = [], pickPath = '';
+    const parentOf = (rel) => rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    const openPicker = (kind, chosenRows) => {
+      if (!chosenRows.length) return;
+      pickKind = kind; pickRows = chosenRows;
+      const what = chosenRows.length === 1 ? `“${chosenRows[0].dataset.name}”` : `${chosenRows.length} items`;
+      $('#picker-title').textContent = `${kind === 'copy' ? 'Copy' : 'Move'} ${what} to…`;
+      pickGo.textContent = kind === 'copy' ? 'Copy here' : 'Move here';
+      picker.showModal(); picker.focus();
+      browse(CURRENT);
+    };
+    const browse = async (path) => {
+      $('#picker-note').textContent = 'Loading…'; pickGo.disabled = true;
+      let d;
+      try {
+        const res = await fetch({{ url_for('folders') | tojson }} + '?' + new URLSearchParams({ path }), { headers: XHR });
+        if (res.status === 401) { location.reload(); return; }
+        d = await res.json();
+      } catch { $('#picker-note').textContent = 'Couldn’t load folders. Check the connection and try again.'; return; }
+      pickPath = d.path;
+      $('#picker-crumbs').replaceChildren(...d.crumbs.flatMap((c, i) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = c.name;
+        if (i === d.crumbs.length - 1) b.setAttribute('aria-current', 'page'); else b.addEventListener('click', () => browse(c.path));
+        if (!i) return [b];
+        const sep = document.createElement('span'); sep.className = 'sep'; sep.textContent = '›';
+        return [sep, b];
+      }));
+      const own = new Set(pickRows.filter((r) => r.dataset.dir === '1').map((r) => r.dataset.rel));
+      const shown = d.folders.filter((f) => (showHidden.checked || !f.hidden) && !own.has(f.path));
+      $('#picker-list').replaceChildren(...shown.map((f) => {
+        const li = document.createElement('li'), b = document.createElement('button');
+        b.type = 'button';
+        b.innerHTML = '<span class="ficon k-folder"><svg class="i"><use href="#i-folder"/></svg></span><span class="pn"></span><svg class="i chev"><use href="#i-chev"/></svg>';
+        b.querySelector('.pn').textContent = f.name;
+        b.addEventListener('click', () => browse(f.path));
+        li.append(b); return li;
+      }));
+      $('#picker-list').hidden = !shown.length;
+      let note = '';
+      if (!d.writable) note = 'Files can’t be added here. Choose another folder.';
+      else if (pickKind === 'move' && pickRows.every((r) => parentOf(r.dataset.rel) === d.path)) note = pickRows.length === 1 ? 'It’s already here.' : 'They’re already here.';
+      $('#picker-note').textContent = note || (shown.length ? '' : 'No folders inside this one.');
+      pickGo.disabled = !!note;
+    };
+    pickGo.addEventListener('click', async () => {
+      pickGo.disabled = true;
+      const body = new URLSearchParams({ kind: pickKind, dest: pickPath });
+      pickRows.forEach((r) => body.append('path', r.dataset.rel));
+      let d = { ok: false };
+      try {
+        const res = await fetch({{ url_for('transfer') | tojson }}, { method: 'POST', headers: XHR, body });
+        if (res.status === 401) { location.reload(); return; }
+        d = await res.json();
+      } catch {}
+      picker.close();
+      if (d.ok) {
+        setSelecting(false);
+        watchJobs();
+      }
+      if (d.problems && d.problems.length) toast((d.ok ? 'Some items were left out. ' : '') + d.problems.join(' '), 'error');
+      else if (!d.ok) toast(d.error || 'Something went wrong. Try again.', 'error');
+    });
+
+    // Copies and moves run in the background worker. Each shows a progress card until it
+    // finishes; then the folder reloads if it changed, with the outcome shown after.
+    const jobCards = new Map(), outcomes = [];
+    let jobsTimer = null, folderChanged = false;
+    const ACTIVE = ['pending', 'running', 'cancelling'];
+    const jobCard = (j) => {
+      const box = document.createElement('div');
+      box.className = 'toast progress job';
+      box.innerHTML = '<div class="what"></div><div class="bar"><span></span></div><div class="jl"><small class="how"></small><button class="linkbtn" type="button">Cancel</button></div>';
+      box.querySelector('.what').textContent = `${j.kind === 'copy' ? 'Copying' : 'Moving'} “${j.name}” to ${j.dest_dir || 'Home'}`;
+      box.querySelector('button').addEventListener('click', async (e) => {
+        e.target.disabled = true;
+        try { await fetch({{ url_for('cancel_job') | tojson }}, { method: 'POST', headers: XHR, body: new URLSearchParams({ id: j.id }) }); } catch {}
+        watchJobs();
+      });
+      toasts.append(box);
+      return box;
+    };
+    const watchJobs = async () => {
+      clearTimeout(jobsTimer);
+      let data;
+      try {
+        const res = await fetch({{ url_for('jobs') | tojson }}, { headers: XHR });
+        if (res.status === 401) { location.reload(); return; }
+        data = await res.json();
+      } catch { jobsTimer = setTimeout(watchJobs, 4000); return; }
+      let active = 0;
+      for (const j of data.jobs) {
+        let card = jobCards.get(j.id);
+        if (ACTIVE.includes(j.status)) {
+          active++;
+          if (!card) { card = jobCard(j); jobCards.set(j.id, card); }
+          const pct = j.total ? (100 * j.done / j.total) : 0;
+          card.querySelector('.bar span').style.width = pct.toFixed(1) + '%';
+          card.querySelector('.how').textContent = j.status === 'pending' ? 'Waiting…'
+            : j.status === 'cancelling' ? 'Cancelling…'
+            : j.total ? `${humanSize(j.done)} of ${humanSize(j.total)}` : 'Working…';
+          card.querySelector('button').hidden = j.status === 'cancelling';
+        } else if (card) {
+          card.remove(); jobCards.delete(j.id);
+          const verb = j.kind === 'copy' ? 'Copied' : 'Moved';
+          outcomes.push(j.status === 'done' ? [`${verb} “${j.name}” to ${j.dest_dir || 'Home'}.` + (j.note.includes('trash') ? ' The original is in the trash.' : ''), '']
+            : j.status === 'cancelled' ? [`Cancelled: “${j.name}”.`, ''] : [`“${j.name}”: ${j.note}`, 'error']);
+          if (j.dest_dir === CURRENT || (j.kind === 'move' && parentOf(j.src) === CURRENT)) folderChanged = true;
+        }
+      }
+      if (active) { jobsTimer = setTimeout(watchJobs, 1500); return; }
+      if (!outcomes.length) return;
+      const busy = () => document.querySelector('dialog[open]') || selecting;
+      if (folderChanged && !busy()) {
+        try { sessionStorage.setItem('potato.toasts', JSON.stringify(outcomes)); } catch {}
+        location.reload();
+      } else {
+        outcomes.splice(0).forEach(([msg, cls]) => toast(msg, cls));
+      }
+    };
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('potato.toasts') || '[]');
+      sessionStorage.removeItem('potato.toasts');
+      saved.forEach(([msg, cls]) => toast(msg, cls));
+    } catch {}
+    if ({{ jobs_active | tojson }}) watchJobs();
 
     // Trash: everything waiting for the cleanup worker, with Restore, Delete now and Delete all now.
     // "Delete now" only makes an item due; the worker removes it within a few seconds.

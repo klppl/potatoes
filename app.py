@@ -101,6 +101,25 @@ def folder_arg(path: Path) -> str:
     return "" if rel == "." else rel
 
 
+def item_at(rel_in: str) -> tuple[Path, Path]:
+    """The folder an item is in (resolved, inside ROOT) and the item itself, not following a link."""
+    parent = safe_path(posixpath.dirname(rel_in))
+    name = posixpath.basename(rel_in)
+    path = parent / name
+    if not name or name in (".", "..") or not (path.exists() or path.is_symlink()):
+        raise ValueError("it's no longer there")
+    return parent, path
+
+
+def mark_for(rel: str, marks):
+    """The mark that makes rel deleted: its own, or one on a folder above it."""
+    while rel:
+        if rel in marks:
+            return marks[rel]
+        rel = posixpath.dirname(rel)
+    return None
+
+
 def delay_text() -> str:
     hours = db.DELETE_DELAY / 3600
     if hours < 1:
@@ -158,7 +177,7 @@ def asset_version():
 
 
 # Not logged: assets, and what the Log page and trash list fetch while they're open.
-QUIET_GETS = ("/log/data", "/trash")
+QUIET_GETS = ("/log/data", "/trash", "/jobs", "/folders")
 
 
 @app.after_request
@@ -244,16 +263,7 @@ def index():
         breadcrumbs = [{"name": name, "path": "/".join(parts[:i + 1])} for i, name in enumerate(parts)]
 
         marks = db.active_marks()
-
-        def mark_for(rel: str):
-            """The mark that makes rel deleted: its own, or one on a folder above it."""
-            while rel:
-                if rel in marks:
-                    return marks[rel]
-                rel = posixpath.dirname(rel)
-            return None
-
-        folder_mark = mark_for(rel_path)
+        folder_mark = mark_for(rel_path, marks)
         items = []
         for path in directory.iterdir():
             try:
@@ -263,7 +273,7 @@ def index():
                 continue
             modified = datetime.fromtimestamp(st.st_mtime)
             rel = relative(path)
-            mark = mark_for(rel)
+            mark = mark_for(rel, marks)
             items.append({
                 "name": path.name,
                 "rel": rel,
@@ -283,7 +293,8 @@ def index():
         items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
-                               writable=can_write(directory), trash_count=len(marks))
+                               writable=can_write(directory), trash_count=len(marks),
+                               jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")
         return redirect(url_for("index"))
@@ -349,23 +360,25 @@ def mkdir():
 
 @app.route("/delete", methods=["POST"])
 def delete():
-    """Mark an item for deletion. Only worker.py removes it, after the delay."""
-    rel_in = request.form.get("path", "")
-    back = ""
-    try:
-        parent = safe_path(posixpath.dirname(rel_in))
-        back = folder_arg(parent)
-        name = posixpath.basename(rel_in)
-        path = parent / name
-        if not name or name in (".", "..") or not (path.exists() or path.is_symlink()):
-            raise ValueError("Not found")
-        st = path.stat() if path.exists() else path.lstat()
-        db.mark(relative(path), path.is_dir() and not path.is_symlink(), st.st_size, int(st.st_mtime))
-        note(f"marked for deletion in {delay_text()}: {relative(path)}")
-        flash(f"“{name}” will be deleted in {delay_text()}. Until then you can restore it: "
-              "Filters → Show deleted.", "success")
-    except (ValueError, OSError):
-        flash("Could not delete that item.", "error")
+    """Mark one or more items (path, repeated) for deletion. Only worker.py removes them, after the delay."""
+    paths = request.form.getlist("path")
+    back, marked, failed = "", [], 0
+    for rel_in in paths:
+        try:
+            parent, path = item_at(rel_in)
+            back = folder_arg(parent)
+            st = path.stat() if path.exists() else path.lstat()
+            db.mark(relative(path), path.is_dir() and not path.is_symlink(), st.st_size, int(st.st_mtime))
+            note(f"marked for deletion in {delay_text()}: {relative(path)}")
+            marked.append(path.name)
+        except (ValueError, OSError):
+            failed += 1
+    if marked:
+        what = f"“{marked[0]}”" if len(marked) == 1 else f"{len(marked)} items"
+        flash(f"{what} will be deleted in {delay_text()}. Until then you can restore "
+              f"{'it' if len(marked) == 1 else 'them'} from the trash.", "success")
+    if failed or not paths:
+        flash("Could not delete that item." if len(paths) <= 1 else f"Could not delete {failed} of the items.", "error")
     return redirect(url_for("index", path=back))
 
 
@@ -421,6 +434,102 @@ def delete_now():
         count = db.expedite(rel)
         note(f"delete now: {rel}" if count else f"delete now: nothing to do for {rel}")
     return jsonify(ok=count > 0, count=count), (200 if count else 409)
+
+
+@app.route("/folders")
+def folders():
+    """A folder and its subfolders, for choosing where to copy or move to."""
+    try:
+        directory = safe_path(request.args.get("path", ""))
+        if not directory.is_dir():
+            raise ValueError("Not a folder")
+    except (ValueError, OSError):
+        directory = ROOT
+    marks = db.active_marks()
+    rel = folder_arg(directory)
+    if mark_for(rel, marks):
+        directory, rel = ROOT, ""
+    subfolders = []
+    try:
+        for path in directory.iterdir():
+            try:
+                if not path.is_dir():
+                    continue
+            except OSError:
+                continue
+            sub = relative(path)
+            if not mark_for(sub, marks):
+                subfolders.append({"name": path.name, "path": sub, "hidden": path.name.startswith(".")})
+    except OSError:
+        pass
+    subfolders.sort(key=lambda f: f["name"].lower())
+    parts = Path(rel).parts if rel else ()
+    crumbs = [{"name": "Home", "path": ""}] + [{"name": p, "path": "/".join(parts[:i + 1])} for i, p in enumerate(parts)]
+    return jsonify(ok=True, path=rel, crumbs=crumbs, folders=subfolders, writable=can_write(directory))
+
+
+@app.route("/transfer", methods=["POST"])
+def transfer():
+    """Queue copies or moves (kind) of the items (path, repeated) into dest. worker.py does them."""
+    kind = request.form.get("kind")
+    if kind not in ("copy", "move"):
+        return jsonify(ok=False, error="Unknown action."), 400
+    try:
+        dest = safe_path(request.form.get("dest", ""))
+        if not dest.is_dir():
+            raise ValueError("Not a folder")
+    except (ValueError, OSError):
+        return jsonify(ok=False, error="That folder doesn't exist."), 400
+    dest_rel = folder_arg(dest)
+    marks = db.active_marks()
+    if mark_for(dest_rel, marks):
+        return jsonify(ok=False, error="That folder is marked for deletion."), 400
+    if not can_write(dest):
+        return jsonify(ok=False, error="Files can't be added to that folder."), 400
+    items, problems = [], []
+    for rel_in in request.form.getlist("path"):
+        try:
+            parent, path = item_at(rel_in)
+            rel = relative(path)
+            if mark_for(rel, marks):
+                raise ValueError("it's marked for deletion")
+            is_dir = path.is_dir() and not path.is_symlink()
+            if is_dir and (dest == path.resolve() or path.resolve() in dest.parents):
+                raise ValueError("a folder can't go inside itself")
+            if kind == "move":
+                if parent == dest:
+                    raise ValueError("it's already in that folder")
+                if not can_write(parent):
+                    raise ValueError("its folder is read-only, so it can't be moved")
+            items.append((rel, is_dir))
+        except (ValueError, OSError) as exc:
+            problems.append(f"“{posixpath.basename(rel_in)}”: {exc}")
+    if items:
+        db.add_jobs(kind, items, dest_rel)
+        note(f"queued {kind} to {dest_rel or 'Home'}: {', '.join(rel for rel, _ in items)}")
+    return jsonify(ok=bool(items), count=len(items), problems=problems,
+                   error=None if items else "Nothing could be " + ("copied." if kind == "copy" else "moved.")), \
+        (200 if items else 400)
+
+
+@app.route("/jobs")
+def jobs():
+    """Copy and move jobs that are waiting, under way, or finished in the last few minutes."""
+    items = [{
+        "id": j["id"], "kind": j["kind"], "name": posixpath.basename(j["src"]), "src": j["src"],
+        "dest_dir": j["dest_dir"], "dest": j["dest"], "is_dir": bool(j["is_dir"]), "status": j["status"],
+        "total": j["total_bytes"], "done": j["done_bytes"], "note": j["note"] or "",
+    } for j in db.jobs_view()]
+    return jsonify(ok=True, jobs=items)
+
+
+@app.route("/jobs/cancel", methods=["POST"])
+def cancel_job():
+    job_id = request.form.get("id", "")
+    ok = job_id.isdigit() and db.cancel_job(int(job_id))
+    if ok:
+        note(f"cancel requested for job {job_id}")
+    return jsonify(ok=ok), (200 if ok else 409)
 
 
 LOG_SOURCES = ("worker", "web", "system")

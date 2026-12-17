@@ -35,6 +35,21 @@ CREATE TABLE IF NOT EXISTS log (
     line TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS log_by_source ON log (source, id);
+-- Copy and move jobs. The web app queues them; worker.py carries them out.
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,              -- copy | move
+    src TEXT NOT NULL,               -- item to copy or move, relative to DATA_ROOT
+    dest_dir TEXT NOT NULL,          -- folder to put it in
+    dest TEXT,                       -- where it ended up (set by the worker)
+    is_dir INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',   -- pending | running | cancelling | done | failed | cancelled
+    total_bytes INTEGER NOT NULL DEFAULT 0,
+    done_bytes INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    note TEXT                        -- how it went, or why it failed
+);
 """
 LOG_KEEP_ROWS = 20000
 LOG_KEEP_DAYS = 30
@@ -52,18 +67,23 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
-def mark(rel: str, is_dir: bool, size: int, mtime: int) -> None:
-    """Mark an item for deletion (or re-mark one that was skipped or already handled)."""
+def mark(rel: str, is_dir: bool, size: int, mtime: int, conn: sqlite3.Connection | None = None) -> None:
+    """Mark an item for deletion (or re-mark one that was skipped or already handled).
+
+    With conn, the mark joins that connection's transaction.
+    """
     now = int(time.time())
-    with connect() as conn:
-        conn.execute(
-            """INSERT INTO marks (rel, is_dir, size, mtime, marked_at, status, next_try)
-               VALUES (?, ?, ?, ?, ?, 'pending', ?)
-               ON CONFLICT(rel) DO UPDATE SET is_dir=excluded.is_dir, size=excluded.size,
-                 mtime=excluded.mtime, marked_at=excluded.marked_at, status='pending', attempts=0,
-                 next_try=excluded.next_try, last_error=NULL, finished_at=NULL""",
-            (rel, int(is_dir), size, mtime, now, now + DELETE_DELAY),
-        )
+    if conn is None:
+        with connect() as own:
+            return mark(rel, is_dir, size, mtime, own)
+    conn.execute(
+        """INSERT INTO marks (rel, is_dir, size, mtime, marked_at, status, next_try)
+           VALUES (?, ?, ?, ?, ?, 'pending', ?)
+           ON CONFLICT(rel) DO UPDATE SET is_dir=excluded.is_dir, size=excluded.size,
+             mtime=excluded.mtime, marked_at=excluded.marked_at, status='pending', attempts=0,
+             next_try=excluded.next_try, last_error=NULL, finished_at=NULL""",
+        (rel, int(is_dir), size, mtime, now, now + DELETE_DELAY),
+    )
 
 
 def unmark(rel: str) -> bool:
@@ -133,3 +153,49 @@ def prune_log() -> None:
     with connect() as conn:
         conn.execute("DELETE FROM log WHERE ts < ?", (time.time() - LOG_KEEP_DAYS * 86400,))
         conn.execute("DELETE FROM log WHERE id <= (SELECT MAX(id) FROM log) - ?", (LOG_KEEP_ROWS,))
+
+
+JOB_ACTIVE = ("pending", "running", "cancelling")
+
+
+def add_jobs(kind: str, items: list[tuple[str, bool]], dest_dir: str) -> int:
+    """Queue a copy or move of each (relative path, is folder) into dest_dir."""
+    now = int(time.time())
+    with connect() as conn:
+        conn.executemany(
+            "INSERT INTO jobs (kind, src, dest_dir, is_dir, created_at) VALUES (?, ?, ?, ?, ?)",
+            [(kind, rel, dest_dir, int(is_dir), now) for rel, is_dir in items],
+        )
+    return len(items)
+
+
+def jobs_view(recent_seconds: int = 600) -> list[sqlite3.Row]:
+    """Jobs still to do or under way, and ones that finished in the last few minutes."""
+    with connect() as conn:
+        return conn.execute(
+            f"""SELECT * FROM jobs WHERE status IN ({','.join('?' * len(JOB_ACTIVE))}) OR finished_at >= ?
+                ORDER BY id""",
+            (*JOB_ACTIVE, int(time.time()) - recent_seconds),
+        ).fetchall()
+
+
+def cancel_job(job_id: int) -> bool:
+    """Cancel a waiting job, or ask the worker to stop one under way."""
+    now = int(time.time())
+    with connect() as conn:
+        cur = conn.execute(
+            "UPDATE jobs SET status = 'cancelled', finished_at = ?, note = 'Cancelled.' WHERE id = ? AND status = 'pending'",
+            (now, job_id),
+        )
+        if cur.rowcount:
+            return True
+        cur = conn.execute("UPDATE jobs SET status = 'cancelling' WHERE id = ? AND status = 'running'", (job_id,))
+        return cur.rowcount > 0
+
+
+def rename_marks(old: str, new: str, conn: sqlite3.Connection) -> None:
+    """After a folder is renamed into place, keep the marks of items inside it pointing at them."""
+    conn.execute(
+        "UPDATE marks SET rel = ? || substr(rel, ?) WHERE rel LIKE ? ESCAPE '\\' AND status IN ('pending', 'deleting')",
+        (new, len(old) + 1, old.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"),
+    )
