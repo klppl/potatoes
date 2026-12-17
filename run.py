@@ -27,7 +27,7 @@ WEB = [
     "--threads", "16",
     "--timeout", "60",
     "--graceful-timeout", "10",
-    "--worker-tmp-dir", "/dev/shm",
+    "--worker-tmp-dir", "/dev/shm", "--no-control-socket",
 ]
 
 WORKER_PREFIX = re.compile(r"^\[worker [^\]]*\] ")
