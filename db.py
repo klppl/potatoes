@@ -9,8 +9,6 @@ import time
 from pathlib import Path
 
 DB_PATH = Path(os.environ.get("POTATO_DB", "/config/potato.db"))
-# How long a marked item waits before the worker removes it. Until then it can be restored.
-DELETE_DELAY = int(float(os.environ.get("POTATO_DELETE_DELAY_HOURS", "24")) * 3600)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS marks (
@@ -50,9 +48,13 @@ CREATE TABLE IF NOT EXISTS jobs (
     finished_at INTEGER,
     note TEXT                        -- how it went, or why it failed
 );
+-- Options saved from the Options dialog (see settings.py).
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 LOG_KEEP_ROWS = 20000
-LOG_KEEP_DAYS = 30
 
 ACTIVE = ("pending", "deleting")
 
@@ -67,22 +69,23 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
-def mark(rel: str, is_dir: bool, size: int, mtime: int, conn: sqlite3.Connection | None = None) -> None:
-    """Mark an item for deletion (or re-mark one that was skipped or already handled).
+def mark(rel: str, is_dir: bool, size: int, mtime: int, delay: int,
+         conn: sqlite3.Connection | None = None) -> None:
+    """Mark an item for deletion in delay seconds (or re-mark one that was skipped or already handled).
 
     With conn, the mark joins that connection's transaction.
     """
     now = int(time.time())
     if conn is None:
         with connect() as own:
-            return mark(rel, is_dir, size, mtime, own)
+            return mark(rel, is_dir, size, mtime, delay, own)
     conn.execute(
         """INSERT INTO marks (rel, is_dir, size, mtime, marked_at, status, next_try)
            VALUES (?, ?, ?, ?, ?, 'pending', ?)
            ON CONFLICT(rel) DO UPDATE SET is_dir=excluded.is_dir, size=excluded.size,
              mtime=excluded.mtime, marked_at=excluded.marked_at, status='pending', attempts=0,
              next_try=excluded.next_try, last_error=NULL, finished_at=NULL""",
-        (rel, int(is_dir), size, mtime, now, now + DELETE_DELAY),
+        (rel, int(is_dir), size, mtime, now, now + delay),
     )
 
 
@@ -121,6 +124,31 @@ def expedite(rel: str | None = None) -> int:
         return cur.rowcount
 
 
+def reschedule(delay: int) -> int:
+    """Give items waiting in the trash the delay now in force, counted from when they were marked.
+
+    Leaves alone items already due (Delete now) and ones waiting to retry after an error.
+    """
+    now = int(time.time())
+    with connect() as conn:
+        cur = conn.execute(
+            "UPDATE marks SET next_try = marked_at + ? WHERE status = 'pending' AND attempts = 0 "
+            "AND next_try > ? AND next_try != marked_at + ?", (delay, now, delay))
+        return cur.rowcount
+
+
+def read_settings() -> dict[str, str]:
+    with connect() as conn:
+        return {row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM settings")}
+
+
+def write_settings(values: dict[str, str]) -> None:
+    with connect() as conn:
+        conn.executemany(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            list(values.items()))
+
+
 def add_log(entries: list[tuple[float, str, str, str]]) -> None:
     """Save (time, source, level, line) entries."""
     with connect() as conn:
@@ -148,10 +176,10 @@ def read_log(source: str | None, before: int | None = None, after: int | None = 
     return rows[::-1] if after is not None else rows
 
 
-def prune_log() -> None:
-    """Keep the log to the last LOG_KEEP_ROWS lines and LOG_KEEP_DAYS days."""
+def prune_log(days: float) -> None:
+    """Keep the log to the last LOG_KEEP_ROWS lines and the given number of days."""
     with connect() as conn:
-        conn.execute("DELETE FROM log WHERE ts < ?", (time.time() - LOG_KEEP_DAYS * 86400,))
+        conn.execute("DELETE FROM log WHERE ts < ?", (time.time() - days * 86400,))
         conn.execute("DELETE FROM log WHERE id <= (SELECT MAX(id) FROM log) - ?", (LOG_KEEP_ROWS,))
 
 

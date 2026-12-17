@@ -28,11 +28,26 @@ Then open http://localhost:5000 and sign in with that password.
 | `UMASK` | Permissions for new files and folders. Default `000` (folders 777, files 666, as on Unraid's shares); `022` makes them writable by their owner only. |
 | `DATA_ROOT` | Folder to manage inside the container. Default `/data`. |
 | `POTATO_DB` | Database of items marked for deletion. Default `/config/potato.db`; mount `/config` so it survives a recreate. |
-| `POTATO_DELETE_DELAY_HOURS` | How long a deleted item waits before the cleanup worker removes it. Default `24`. |
 | `POTATO_WORKER_POLL_SECONDS` | How often the worker checks for items to remove. Default `5`. |
 | `POTATO_DEV` | `1` only for a test copy: no password, its own cookie, and a Dev badge. Never set it on the real one. |
 
-Sign-ins last 30 days. Ten wrong passwords from one address lock it out for 15 minutes.
+Ten wrong passwords from one address lock it out for 15 minutes.
+
+## Options
+
+The gear button at the top right opens Options. Each option can also be fixed with an
+environment variable (in Unraid: Add another Variable in the container settings). A variable
+always wins, and the dialog shows that option greyed out. Without one, the value saved in the
+dialog applies, or else the default.
+
+| Option | Variable | Default |
+| --- | --- | --- |
+| Delete after: how long deleted items wait in the trash. Items already there follow a new value. | `POTATO_DELETE_DELAY_HOURS` | `8` hours |
+| Read-only mode: no uploads, new folders, copies, moves or deletes, and the worker pauses. Restore still works. | `POTATO_READ_ONLY` (`1` or `0`) | off |
+| Stay signed in for | `POTATO_SESSION_DAYS` | `30` days |
+| Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
+
+A variable that isn't valid is ignored, with a warning on the Log page.
 
 ## How deleting works
 
@@ -63,8 +78,8 @@ Items marked for deletion are left out of copies. A cancelled or failed copy is 
 
 The Log button at the top shows what potato logged, newest first: the worker's deletes,
 skips and errors, and the web app's sign-ins, uploads, marks and restores. `run.py` keeps
-a copy of everything both processes print in the database (the last 20,000 lines, up to 30
-days), and still passes it to the container log.
+a copy of everything both processes print in the database (the last 20,000 lines, up to
+Keep history for), and still passes it to the container log.
 
 `run.py` starts the web app (served by gunicorn: one process, 16 threads; add options in
 `GUNICORN_CMD_ARGS`) and the worker together and stops the container if either exits.

@@ -11,6 +11,7 @@ from pathlib import Path
 from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 
 import db
+import settings
 
 app = Flask(__name__)
 
@@ -124,11 +125,21 @@ def mark_for(rel: str, marks):
 
 
 def delay_text() -> str:
-    hours = db.DELETE_DELAY / 3600
-    if hours < 1:
-        minutes = round(db.DELETE_DELAY / 60)
+    seconds = settings.delete_delay()
+    if seconds < 60:
+        return "a few seconds"
+    if seconds < 3600:
+        minutes = round(seconds / 60)
         return f"{minutes} minute{'' if minutes == 1 else 's'}"
+    hours = seconds / 3600
     return f"{hours:g} hour{'' if hours == 1 else 's'}"
+
+
+def read_only() -> bool:
+    return bool(settings.get("read_only"))
+
+
+READ_ONLY_MESSAGE = "Read-only mode is on. Turn it off in Options to change files."
 
 
 def save_new(upload, directory: Path, name: str) -> Path:
@@ -151,7 +162,7 @@ def can_write(directory: Path) -> bool:
     Folders outside any mount live inside the container and vanish on recreate, such as
     /data itself when only subfolders of it are mounted.
     """
-    if not os.access(directory, os.W_OK):
+    if read_only() or not os.access(directory, os.W_OK):
         return False
     path = directory
     while True:
@@ -194,6 +205,11 @@ def log_request(response):
 @app.context_processor
 def inject_dev():
     return {"dev": DEV}
+
+
+@app.before_request
+def session_length():
+    app.permanent_session_lifetime = timedelta(days=settings.get("session_days"))
 
 
 @app.before_request
@@ -302,6 +318,7 @@ def index():
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
                                writable=can_write(directory), trash_count=len(marks),
+                               read_only=read_only(), options=settings.current(),
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")
@@ -371,12 +388,16 @@ def delete():
     """Mark one or more items (path, repeated) for deletion. Only worker.py removes them, after the delay."""
     paths = request.form.getlist("path")
     back, marked, failed = "", [], 0
+    if read_only():
+        flash(READ_ONLY_MESSAGE, "error")
+        return redirect(url_for("index", path=posixpath.dirname(paths[0]) if paths else ""))
+    delay = settings.delete_delay()
     for rel_in in paths:
         try:
             parent, path = item_at(rel_in)
             back = folder_arg(parent)
             st = path.stat() if path.exists() else path.lstat()
-            db.mark(relative(path), path.is_dir() and not path.is_symlink(), st.st_size, int(st.st_mtime))
+            db.mark(relative(path), path.is_dir() and not path.is_symlink(), st.st_size, int(st.st_mtime), delay)
             note(f"marked for deletion in {delay_text()}: {relative(path)}")
             marked.append(path.name)
         except (ValueError, OSError):
@@ -434,6 +455,8 @@ def trash():
 @app.route("/trash/now", methods=["POST"])
 def delete_now():
     """Make one marked item (path) or all of them (all=1) due now. worker.py deletes them."""
+    if read_only():
+        return jsonify(ok=False, error=READ_ONLY_MESSAGE), 409
     if request.form.get("all") == "1":
         count = db.expedite()
         note(f"delete now: everything ({count} item{'' if count == 1 else 's'})")
@@ -492,6 +515,8 @@ def transfer():
     marks = db.active_marks()
     if mark_for(dest_rel, marks):
         return jsonify(ok=False, error="That folder is marked for deletion."), 400
+    if read_only():
+        return jsonify(ok=False, error=READ_ONLY_MESSAGE), 409
     if not can_write(dest):
         return jsonify(ok=False, error="Files can't be added to that folder."), 400
     items, problems = [], []
@@ -538,6 +563,35 @@ def cancel_job():
     if ok:
         note(f"cancel requested for job {job_id}")
     return jsonify(ok=ok), (200 if ok else 409)
+
+
+@app.route("/options", methods=["POST"])
+def save_options():
+    """Save options from the Options dialog. Ones set by an environment variable can't change here."""
+    values, problems = {}, []
+    for entry in settings.current():
+        option = entry["option"]
+        if option.key not in request.form:
+            continue  # not sent: unchanged
+        raw = request.form[option.key]
+        if entry["source"] == "env":
+            continue  # greyed out in the dialog: the variable decides
+        try:
+            value = settings.parse(option, raw)
+        except ValueError as exc:
+            problems.append(str(exc))
+            continue
+        if value != entry["value"]:
+            values[option.key] = "1" if value is True else "0" if value is False else f"{value:g}"
+    if problems:
+        return jsonify(ok=False, error=" ".join(problems)), 400
+    if values:
+        db.write_settings(values)
+        for key, value in values.items():
+            option = settings.BY_KEY[key]
+            shown = ("on" if value == "1" else "off") if option.kind == "switch" else f"{value} {option.unit}"
+            note(f"option changed: {option.label} → {shown}")
+    return jsonify(ok=True, changed=len(values))
 
 
 LOG_SOURCES = ("worker", "web", "system")

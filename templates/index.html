@@ -36,13 +36,14 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
     <symbol id="i-move" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM10 13h6M13.5 10.5 16 13l-2.5 2.5"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
   </svg>
 
   <header class="top">
     <div class="wrap">
       <div class="titlebar">
-        <h1>{{ breadcrumbs[-1].name if breadcrumbs else 'Files' }}</h1>
+        <h1{% if breadcrumbs %} class="in-folder"{% endif %}>{{ breadcrumbs[-1].name if breadcrumbs else 'Files' }}</h1>
         {% if dev %}<span class="chip dev" title="Test copy: no password">Dev</span>{% endif %}
         {% if writable %}
         <form id="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
@@ -53,11 +54,13 @@
         </form>
         <button class="btn" type="button" data-open="newfolder" title="New folder"><svg class="i"><use href="#i-plus-folder"/></svg><span class="label">New folder</span></button>
         {% else %}
-        <span class="chip" title="Files can't be added here">Read-only</span>
+        {% if read_only %}<span class="chip ro" title="Turned on in Options">Read-only<span class="long"> mode</span></span>
+        {% else %}<span class="chip" title="Files can't be added here">Read-only</span>{% endif %}
         <form id="upload-form" hidden><input type="hidden" name="path" value=""><input id="file-input" type="file" hidden></form>
         {% endif %}
         <a class="btn icon" href="{{ url_for('log_page') }}" title="Log" aria-label="Log"><svg class="i"><use href="#i-log"/></svg></a>
         <button class="btn icon trash-btn" type="button" id="trash-btn" title="Scheduled for deletion" aria-label="Scheduled for deletion"><svg class="i"><use href="#i-trash"/></svg><span class="count" id="trash-count"{% if not trash_count %} hidden{% endif %}>{{ trash_count }}</span></button>
+        <button class="btn icon" type="button" id="options-btn" title="Options" aria-label="Options"><svg class="i"><use href="#i-gear"/></svg></button>
         {% if not dev %}
         <form method="post" action="{{ url_for('logout') }}">
           <button class="btn icon" type="submit" title="Sign out" aria-label="Sign out"><svg class="i"><use href="#i-logout"/></svg></button>
@@ -85,7 +88,7 @@
           </select>
         </label>
         <button class="btn icon filter-btn" type="button" data-open="filters" title="Filters" aria-label="Filters"><svg class="i"><use href="#i-filter"/></svg><span class="dot" hidden></span></button>
-        <button class="btn icon select-btn" type="button" id="select-btn" title="Select" aria-label="Select" aria-pressed="false"><svg class="i"><use href="#i-select"/></svg></button>
+        <button class="btn icon select-btn" type="button" id="select-btn" title="Select" aria-label="Select" aria-pressed="false"{% if read_only %} hidden{% endif %}><svg class="i"><use href="#i-select"/></svg></button>
       </div>
     </div>
   </header>
@@ -226,6 +229,29 @@
     </div>
   </dialog>
 
+  <dialog id="options" tabindex="-1">
+    <form class="dlg" id="options-form" novalidate>
+      <h2>Options</h2>
+      {% for entry in options %}{% set o = entry.option %}{% set locked = entry.source == 'env' %}
+      <div class="opt{% if locked %} locked{% endif %}">
+        {% if o.kind == 'switch' %}
+        <label class="switch"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
+          <input type="checkbox" name="{{ o.key }}" value="1"{% if entry.value %} checked{% endif %}{% if locked %} disabled{% endif %}><i aria-hidden="true"></i></label>
+        {% else %}
+        <label class="numopt"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
+          <span class="num"><input type="number" name="{{ o.key }}" value="{{ '%g' % entry.value }}" min="{{ '%g' % o.minimum }}" max="{{ '%g' % o.maximum }}" step="{{ '%g' % o.step }}" inputmode="decimal" required{% if locked %} disabled{% endif %}><em>{{ o.unit }}</em></span></label>
+        {% endif %}
+        {% if locked %}<p class="lock">Set by the {{ o.env }} variable in the container settings.</p>{% endif %}
+      </div>
+      {% endfor %}
+      <p class="note err" id="options-error" hidden></p>
+      <div class="row2">
+        <button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="confirm-now" tabindex="-1">
     <div class="dlg">
       <h2 id="now-title"></h2>
@@ -262,6 +288,7 @@
   (() => {
     const $ = (s, el = document) => el.querySelector(s);
     const DELAY_TEXT = {{ delay_text | tojson }};
+    const READ_ONLY = {{ read_only | tojson }};
     const list = $('#list');
     const crumbs = $('.crumbs'); crumbs.scrollLeft = crumbs.scrollWidth; // show the current folder
     const rows = [...document.querySelectorAll('.row')];
@@ -334,8 +361,8 @@
       icon.querySelector('use').setAttribute('href', '#i-' + row.dataset.kind);
       $('#sheet-open').hidden = dir || row.dataset.kind === 'archive'; $('#sheet-download').hidden = dir;
       if (!dir) { $('#sheet-open').href = row.dataset.openUrl; $('#sheet-download').href = row.dataset.downloadUrl; }
-      $('#sheet-delete').hidden = deleted;
-      $('#sheet-copy').hidden = deleted; $('#sheet-move').hidden = deleted;
+      $('#sheet-delete').hidden = deleted || READ_ONLY;
+      $('#sheet-copy').hidden = deleted || READ_ONLY; $('#sheet-move').hidden = deleted || READ_ONLY;
       $('#sheet-restore').hidden = !own;
       const note = $('#sheet-note');
       note.hidden = !deleted;
@@ -608,7 +635,7 @@
       $('#trash-count').textContent = n; $('#trash-count').hidden = !n;
       $('#trash-sub').textContent = n ? `${n} item${n === 1 ? '' : 's'} waiting for the cleanup worker. Restore anything you want to keep.`
         : 'Nothing is waiting to be deleted.';
-      trashAll.hidden = !trashItems.some((i) => i.status === 'pending' && i.next_try > data.now);
+      trashAll.hidden = READ_ONLY || !trashItems.some((i) => i.status === 'pending' && i.next_try > data.now);
       trashList.replaceChildren(...trashItems.map((it) => {
         const li = document.createElement('li');
         const [text, cls] = trashState(it, data.now);
@@ -631,7 +658,7 @@
             loadTrash();
           });
           acts.append(restoreBtn);
-          if (it.next_try > data.now) {
+          if (it.next_try > data.now && !READ_ONLY) {
             const nowBtn = document.createElement('button');
             nowBtn.className = 'btn danger-text'; nowBtn.type = 'button'; nowBtn.textContent = 'Delete now';
             nowBtn.addEventListener('click', () => askNow(it));
@@ -671,6 +698,30 @@
       trashItems = []; trashChanged = false;
       trashDlg.showModal(); trashDlg.focus(); loadTrash();
     });
+    // Options: saved on the server, then the page reloads so everything follows the new values.
+    // Options set by an environment variable are disabled and not sent.
+    const optDlg = $('#options'), optForm = $('#options-form'), optErr = $('#options-error');
+    $('#options-btn').addEventListener('click', () => { optForm.reset(); optErr.hidden = true; optDlg.showModal(); optDlg.focus(); });
+    optForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const bad = [...optForm.querySelectorAll('input[type=number]:enabled')].find((i) => !i.checkValidity());
+      if (bad) {
+        const label = bad.closest('.opt').querySelector('b').textContent;
+        optErr.textContent = label + ': use ' + bad.min + ' to ' + bad.max + ' ' + bad.nextElementSibling.textContent + '.';
+        optErr.hidden = false; bad.focus(); return;
+      }
+      const fields = {};
+      optForm.querySelectorAll('input:enabled').forEach((i) => { fields[i.name] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
+      const r = await post({{ url_for('save_options') | tojson }}, fields);
+      if (!r) return;
+      if (!r.ok) { optErr.textContent = r.error || 'Couldn’t save the options.'; optErr.hidden = false; return; }
+      optDlg.close();
+      if (r.changed) {
+        try { sessionStorage.setItem('potato.toasts', JSON.stringify([['Options saved.', 'success']])); } catch {}
+        location.reload();
+      }
+    });
+
     // The file list may be out of date after changes in the trash: reload it.
     trashDlg.addEventListener('close', () => { clearTimeout(trashTimer); if (trashChanged) location.reload(); });
 

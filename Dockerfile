@@ -10,7 +10,7 @@ WORKDIR /app
 
 RUN pip install --no-cache-dir flask gunicorn
 
-COPY app.py db.py worker.py run.py check_delete_isolation.py ./
+COPY app.py db.py settings.py worker.py run.py check_delete_isolation.py ./
 COPY templates templates
 COPY static static
 

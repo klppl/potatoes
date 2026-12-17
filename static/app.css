@@ -45,8 +45,12 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
   .btn .label { display: none; }
   .titlebar { gap: 8px; }
   .titlebar h1 { font-size: 1.3rem; }
+  /* In a folder the path below already ends with its name: leave the row to the buttons. */
+  .titlebar { justify-content: flex-end; }
+  .titlebar h1.in-folder { display: none; }
   .titlebar .btn { width: 40px; min-height: 40px; padding: 0; }
   .titlebar .chip { height: 30px; padding: 0 10px; }
+  .chip .long { display: none; }
 }
 
 .crumbs { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 8px; white-space: nowrap; }
@@ -180,6 +184,20 @@ body.dragging .drop { display: grid; }
   color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); white-space: nowrap; }
 
 .chip.dev { color: #b45309; background: color-mix(in srgb, #f59e0b 16%, transparent); border-color: color-mix(in srgb, #f59e0b 45%, transparent); }
+.chip.ro { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+
+/* Options */
+.opt { display: grid; gap: 2px; }
+.opt.locked .switch, .opt.locked .numopt { opacity: .5; cursor: default; }
+.dlg .opt .lock { font-size: .8125rem; margin: -4px 0 4px; }
+.numopt { display: flex; align-items: center; gap: 16px; min-height: 56px; }
+.numopt > span:first-child { flex: 1; display: grid; gap: 2px; }
+.numopt small { color: var(--muted); font-size: .8125rem; }
+.num { display: flex; align-items: center; gap: 6px; flex: none; }
+.num input { width: 80px; height: 44px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg);
+  color: var(--text); font: inherit; font-size: 16px; text-align: right; }
+.num em { font-style: normal; color: var(--muted); font-size: .875rem; min-width: 40px; }
+.dlg .note.err { color: var(--danger); }
 
 /* Trash: what's scheduled for deletion */
 .trash-btn { position: relative; }

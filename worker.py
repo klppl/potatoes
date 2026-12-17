@@ -1,7 +1,7 @@
 """Background worker: the only code in potato that deletes, copies or moves files and folders.
 
 It removes items the file manager marked for deletion once their delay has passed
-(POTATO_DELETE_DELAY_HOURS, default 24), after checking each one is still the
+(the Delete after option, default 8 hours), after checking each one is still the
 item that was marked. It also carries out the copy and move jobs the file manager
 queues (see "Copy and move" below).
 """
@@ -16,10 +16,35 @@ from datetime import datetime
 from pathlib import Path
 
 import db
+import settings
 
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
 POLL_SECONDS = int(os.environ.get("POTATO_WORKER_POLL_SECONDS", "5"))
-KEEP_HISTORY_DAYS = 30
+state = {"delay": None, "read_only": None}
+
+
+def hours(seconds: int) -> str:
+    return f"{seconds / 3600:g} h"
+
+
+def check_options() -> bool:
+    """Follow changes to the options. Returns whether the worker may change files (read-only mode off)."""
+    delay = settings.delete_delay()
+    moved = db.reschedule(delay)  # every time, so an item marked just as the delay changed follows it too
+    if delay != state["delay"]:
+        if state["delay"] is not None:
+            log(f"delete delay is now {hours(delay)}")
+        state["delay"] = delay
+    if moved:
+        log(f"rescheduled {moved} item{'' if moved == 1 else 's'} in the trash for the {hours(delay)} delay")
+    read_only = bool(settings.get("read_only"))
+    if read_only != state["read_only"]:
+        if read_only:
+            log("read-only mode is on: not deleting, copying or moving anything until it's turned off")
+        elif state["read_only"] is not None:
+            log("read-only mode is off: back to work")
+        state["read_only"] = read_only
+    return not read_only
 
 
 def log(message: str) -> None:
@@ -88,18 +113,20 @@ def process(conn, row) -> None:
 
 def run_once() -> None:
     now = int(time.time())
-    with db.connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM marks WHERE status = 'pending' AND next_try <= ? ORDER BY length(rel) DESC", (now,)
-        ).fetchall()
-    for row in rows:
+    if check_options():
         with db.connect() as conn:
-            process(conn, row)
+            rows = conn.execute(
+                "SELECT * FROM marks WHERE status = 'pending' AND next_try <= ? ORDER BY length(rel) DESC", (now,)
+            ).fetchall()
+        for row in rows:
+            if settings.get("read_only"):
+                break  # turned on part way through
+            with db.connect() as conn:
+                process(conn, row)
+    keep = now - settings.get("history_days") * 86400
     with db.connect() as conn:
-        conn.execute("DELETE FROM marks WHERE status IN ('done', 'skipped') AND finished_at < ?",
-                     (now - KEEP_HISTORY_DAYS * 86400,))
-        conn.execute("DELETE FROM jobs WHERE status IN ('done', 'failed', 'cancelled') AND finished_at < ?",
-                     (now - KEEP_HISTORY_DAYS * 86400,))
+        conn.execute("DELETE FROM marks WHERE status IN ('done', 'skipped') AND finished_at < ?", (keep,))
+        conn.execute("DELETE FROM jobs WHERE status IN ('done', 'failed', 'cancelled') AND finished_at < ?", (keep,))
 
 
 # ---- Copy and move --------------------------------------------------------------
@@ -306,9 +333,10 @@ def run_job(job) -> None:
             log(f"copied {src_rel} → {dest_rel} ({human(total)})")
         else:
             st = src.lstat()
-            delay = f"{db.DELETE_DELAY / 3600:g} h"
+            seconds = settings.delete_delay()
+            delay = hours(seconds)
             with db.connect() as conn:  # one transaction: the copy is done and the original is in the trash
-                db.mark(src_rel, src_is_dir, st.st_size, int(st.st_mtime), conn)
+                db.mark(src_rel, src_is_dir, st.st_size, int(st.st_mtime), seconds, conn)
                 finish_job(conn, job_id, "done", f"Moved. The original is in the trash for {delay}.")
             log(f"moved {src_rel} → {dest_rel} ({human(total)}); the original is in the trash for {delay}")
     except Cancelled:
@@ -358,7 +386,7 @@ def claim_job():
 def transfer_loop() -> None:
     while True:
         try:
-            job = claim_job()
+            job = None if settings.get("read_only") else claim_job()
             if job is None:
                 time.sleep(1)
                 continue
@@ -373,7 +401,9 @@ def main() -> None:
     with db.connect() as conn:
         # A delete cut short by a restart is picked up again.
         conn.execute("UPDATE marks SET status = 'pending' WHERE status = 'deleting'")
-    log(f"started: data {ROOT}, database {db.DB_PATH}, delay {db.DELETE_DELAY / 3600:g} h, poll {POLL_SECONDS} s")
+    log(f"started: data {ROOT}, database {db.DB_PATH}, delay {hours(settings.delete_delay())}, poll {POLL_SECONDS} s")
+    for problem in settings.problems():
+        log(f"could not use {problem}")
     recover_jobs()
     threading.Thread(target=transfer_loop, daemon=True).start()
     while True:

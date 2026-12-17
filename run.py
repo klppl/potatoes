@@ -14,6 +14,7 @@ import threading
 import time
 
 import db
+import settings
 
 # One gunicorn process keeps the sign-in lockout counts in one place; its threads serve
 # requests side by side, so a long upload or a playing video doesn't hold up the rest.
@@ -101,7 +102,7 @@ def writer() -> None:
             drain()
             if time.time() - last_prune > PRUNE_EVERY:
                 with write_lock:
-                    db.prune_log()
+                    db.prune_log(settings.get("history_days"))
                 last_prune = time.time()
         except Exception as exc:  # the log must never stop the app
             print(f"[run] could not save log lines: {exc!r}", flush=True)
