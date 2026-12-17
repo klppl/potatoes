@@ -114,8 +114,36 @@ def start(source: str, args: list[str]) -> subprocess.Popen:
     return proc
 
 
+def become_user() -> None:
+    """Unraid's convention: run as PUID:PGID (nobody:users) and create files with UMASK, so what
+    potato writes stays editable over the network shares like everything else there."""
+    try:
+        os.umask(int(os.environ.get("UMASK", "000"), 8))
+    except ValueError:
+        say(f"UMASK {os.environ['UMASK']!r} is not an octal number like 000 or 022; using 000")
+        os.umask(0)
+    if os.getuid() != 0:
+        return  # already started as a non-root user (docker --user)
+    uid, gid = int(os.environ.get("PUID", "99")), int(os.environ.get("PGID", "100"))
+    if uid == 0:
+        say("PUID is 0: running as root")
+        return
+    # Only potato's own /config changes hands (its database and secret key).
+    config = db.DB_PATH.parent
+    config.mkdir(parents=True, exist_ok=True)
+    for path in [config, *config.rglob("*")]:
+        st = os.lstat(path)
+        if (st.st_uid, st.st_gid) != (uid, gid):
+            os.lchown(path, uid, gid)
+    os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+
+
+become_user()
 threading.Thread(target=writer, daemon=True).start()
 say("starting potato" + (" (dev copy: no password)" if os.environ.get("POTATO_DEV") == "1" else ""))
+say(f"running as uid {os.getuid()}, gid {os.getgid()}, umask {os.umask(os.umask(0)):03o}")
 procs = {"worker": start("worker", [sys.executable, "worker.py"]), "web": start("web", WEB)}
 
 

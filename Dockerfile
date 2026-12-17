@@ -3,6 +3,8 @@ FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV DATA_ROOT=/data
+# Unraid's convention: run as nobody:users and create files the way its shares expect
+ENV PUID=99 PGID=100 UMASK=000
 
 WORKDIR /app
 

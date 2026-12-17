@@ -24,6 +24,8 @@ Then open http://localhost:5000 and sign in with that password.
 | --- | --- |
 | `POTATO_PASSWORD` | Required. The password for the sign-in page. Without it nobody can sign in. |
 | `SECRET_KEY` | Optional. Signs the sign-in cookie. If unset, potato makes one and keeps it in `/config/secret_key`, so sign-ins survive restarts when `/config` is mounted. |
+| `PUID`, `PGID` | User and group potato runs as. Default `99` and `100` (Unraid's nobody:users). At start it gives its `/config` folder to them. |
+| `UMASK` | Permissions for new files and folders. Default `000` (folders 777, files 666, as on Unraid's shares); `022` makes them writable by their owner only. |
 | `DATA_ROOT` | Folder to manage inside the container. Default `/data`. |
 | `POTATO_DB` | Database of items marked for deletion. Default `/config/potato.db`; mount `/config` so it survives a recreate. |
 | `POTATO_DELETE_DELAY_HOURS` | How long a deleted item waits before the cleanup worker removes it. Default `24`. |

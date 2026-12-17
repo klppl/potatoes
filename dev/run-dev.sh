@@ -8,7 +8,7 @@ docker build -q --label potato.dev=1 -t potato:dev .
 docker rm -f potato-dev >/dev/null 2>&1 || true
 docker run -d --name potato-dev --restart unless-stopped \
   --label "net.unraid.docker.webui=http://[IP]:[PORT:5000]/" \
-  -e POTATO_DEV=1 -e TZ=Europe/London \
+  -e POTATO_DEV=1 -e TZ=Europe/London -e PUID=99 -e PGID=100 -e UMASK=000 \
   -p 8384:5000 \
   -v /path/to/Movies:/data/Movies:ro \
   -v /path/to/TV:/data/TV:ro \
