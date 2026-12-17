@@ -46,8 +46,11 @@ def load_secret_key() -> str:
 
 
 app.secret_key = load_secret_key()
+# POTATO_DEV=1: the test copy (see dev/). No password, and its own cookie, because cookies are
+# shared by every port on a host and the dev copy must not sign you out of the real one.
+DEV = os.environ.get("POTATO_DEV") == "1"
 app.config.update(
-    SESSION_COOKIE_NAME="potato_session",  # other apps on the same host must not share the cookie
+    SESSION_COOKIE_NAME="potato_dev_session" if DEV else "potato_session",  # other apps on the same host must not share the cookie
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_HTTPONLY=True,
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
@@ -188,9 +191,14 @@ def log_request(response):
     return response
 
 
+@app.context_processor
+def inject_dev():
+    return {"dev": DEV}
+
+
 @app.before_request
 def require_login():
-    if request.endpoint in ("login", "static") or session.get("auth"):
+    if DEV or request.endpoint in ("login", "static") or session.get("auth"):
         return None
     if wants_json() or request.method != "GET":
         return jsonify(ok=False, error="Sign in required"), 401
@@ -214,7 +222,7 @@ def safe_next(target: str) -> str:
 @app.route("/login", methods=["GET", "POST"])
 def login():
     next_url = safe_next(request.values.get("next", ""))
-    if session.get("auth"):
+    if DEV or session.get("auth"):
         return redirect(next_url)
     error = None
     status = 200

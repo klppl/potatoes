@@ -179,6 +179,8 @@ body.dragging .drop { display: grid; }
 .chip { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 999px; font-size: .8125rem; font-weight: 600;
   color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); white-space: nowrap; }
 
+.chip.dev { color: #b45309; background: color-mix(in srgb, #f59e0b 16%, transparent); border-color: color-mix(in srgb, #f59e0b 45%, transparent); }
+
 /* Trash: what's scheduled for deletion */
 .trash-btn { position: relative; }
 .trash-btn .count { position: absolute; top: 2px; right: 0; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;

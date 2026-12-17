@@ -28,6 +28,7 @@ Then open http://localhost:5000 and sign in with that password.
 | `POTATO_DB` | Database of items marked for deletion. Default `/config/potato.db`; mount `/config` so it survives a recreate. |
 | `POTATO_DELETE_DELAY_HOURS` | How long a deleted item waits before the cleanup worker removes it. Default `24`. |
 | `POTATO_WORKER_POLL_SECONDS` | How often the worker checks for items to remove. Default `5`. |
+| `POTATO_DEV` | `1` only for a test copy: no password, its own cookie, and a Dev badge. Never set it on the real one. |
 
 Sign-ins last 30 days. Ten wrong passwords from one address lock it out for 15 minutes.
 
@@ -68,3 +69,13 @@ days), and still passes it to the container log.
 `check_delete_isolation.py` runs during `docker build` and fails the build if delete, move
 or overwrite calls appear anywhere but `worker.py`. Uploads never overwrite: a name that is
 taken gets a number, as in `file (1).txt`.
+
+## Dev copy
+
+`dev/` runs a second copy for testing on the Unraid host, `potato-dev` on port 8384, with no
+password. It mounts Movies and TV read-only, plus `MockMedia` writable, and keeps its
+database in `/path/to/potato-dev`.
+
+- `dev/run-dev.sh` builds the image `potato:dev` from this folder and recreates the container.
+- `dev/mock-media.sh` fills MockMedia with tiny real files (videos, pictures, subtitles, music,
+  hidden files, a link, deep folders). `dev/mock-media.sh reset` starts it over.

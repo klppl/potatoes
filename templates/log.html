@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Files">
-  <title>Log · Files</title>
+  <title>{% if dev %}Dev · {% endif %}Log · Files</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_v) }}">
 </head>
 <body>
@@ -21,6 +21,7 @@
       <div class="titlebar">
         <a class="btn icon" href="{{ url_for('index') }}" title="Back to files" aria-label="Back to files"><svg class="i"><use href="#i-back"/></svg></a>
         <h1>Log</h1>
+        {% if dev %}<span class="chip dev" title="Test copy: no password">Dev</span>{% endif %}
         <span class="live" id="live" title="New lines appear on their own"><i></i>Live</span>
       </div>
       <div class="tools">

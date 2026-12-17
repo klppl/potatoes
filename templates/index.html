@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Files">
-  <title>{{ breadcrumbs[-1].name if breadcrumbs else 'Files' }} · Files</title>
+  <title>{% if dev %}Dev · {% endif %}{{ breadcrumbs[-1].name if breadcrumbs else 'Files' }} · Files</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_v) }}">
 </head>
 <body>
@@ -43,6 +43,7 @@
     <div class="wrap">
       <div class="titlebar">
         <h1>{{ breadcrumbs[-1].name if breadcrumbs else 'Files' }}</h1>
+        {% if dev %}<span class="chip dev" title="Test copy: no password">Dev</span>{% endif %}
         {% if writable %}
         <form id="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
           <input type="hidden" name="path" value="{{ rel_path }}">
@@ -57,9 +58,11 @@
         {% endif %}
         <a class="btn icon" href="{{ url_for('log_page') }}" title="Log" aria-label="Log"><svg class="i"><use href="#i-log"/></svg></a>
         <button class="btn icon trash-btn" type="button" id="trash-btn" title="Scheduled for deletion" aria-label="Scheduled for deletion"><svg class="i"><use href="#i-trash"/></svg><span class="count" id="trash-count"{% if not trash_count %} hidden{% endif %}>{{ trash_count }}</span></button>
+        {% if not dev %}
         <form method="post" action="{{ url_for('logout') }}">
           <button class="btn icon" type="submit" title="Sign out" aria-label="Sign out"><svg class="i"><use href="#i-logout"/></svg></button>
         </form>
+        {% endif %}
       </div>
       <nav class="crumbs" aria-label="Folder path">
         <a href="{{ url_for('index') }}" {% if not breadcrumbs %}aria-current="page"{% endif %}><svg class="i"><use href="#i-home"/></svg> Home</a>

@@ -4,6 +4,7 @@ Everything both print goes to the container log as usual and is also kept in the
 database (db.py), so the Log page can show it. If either process exits, the other
 is stopped and the container exits, so Docker's restart policy brings both back.
 """
+import os
 import queue
 import re
 import signal
@@ -114,7 +115,7 @@ def start(source: str, args: list[str]) -> subprocess.Popen:
 
 
 threading.Thread(target=writer, daemon=True).start()
-say("starting potato")
+say("starting potato" + (" (dev copy: no password)" if os.environ.get("POTATO_DEV") == "1" else ""))
 procs = {"worker": start("worker", [sys.executable, "worker.py"]), "web": start("web", WEB)}
 
 
