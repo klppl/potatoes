@@ -26,7 +26,18 @@ CREATE TABLE IF NOT EXISTS marks (
     last_error TEXT,
     finished_at INTEGER
 );
+-- Lines the web app and the worker printed, for the Log page (run.py saves them).
+CREATE TABLE IF NOT EXISTS log (
+    id INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    source TEXT NOT NULL,            -- worker | web | system
+    level TEXT NOT NULL,             -- info | ok | warn | error
+    line TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS log_by_source ON log (source, id);
 """
+LOG_KEEP_ROWS = 20000
+LOG_KEEP_DAYS = 30
 
 ACTIVE = ("pending", "deleting")
 
@@ -88,3 +99,37 @@ def expedite(rel: str | None = None) -> int:
         else:
             cur = conn.execute("UPDATE marks SET next_try = ? WHERE status = 'pending' AND rel = ?", (now, rel))
         return cur.rowcount
+
+
+def add_log(entries: list[tuple[float, str, str, str]]) -> None:
+    """Save (time, source, level, line) entries."""
+    with connect() as conn:
+        conn.executemany("INSERT INTO log (ts, source, level, line) VALUES (?, ?, ?, ?)", entries)
+
+
+def read_log(source: str | None, before: int | None = None, after: int | None = None,
+             limit: int = 200) -> list[sqlite3.Row]:
+    """Log lines, newest first: the latest ones, ones older than before, or ones newer than after."""
+    where, args = [], []
+    if source:
+        where.append("source = ?")
+        args.append(source)
+    if after is not None:
+        where.append("id > ?")
+        args.append(after)
+    if before is not None:
+        where.append("id < ?")
+        args.append(before)
+    sql = "SELECT * FROM log" + (" WHERE " + " AND ".join(where) if where else "")
+    # Newer than after: the oldest of those first, so a big gap is filled in order.
+    sql += " ORDER BY id " + ("ASC" if after is not None else "DESC") + " LIMIT ?"
+    with connect() as conn:
+        rows = conn.execute(sql, (*args, limit)).fetchall()
+    return rows[::-1] if after is not None else rows
+
+
+def prune_log() -> None:
+    """Keep the log to the last LOG_KEEP_ROWS lines and LOG_KEEP_DAYS days."""
+    with connect() as conn:
+        conn.execute("DELETE FROM log WHERE ts < ?", (time.time() - LOG_KEEP_DAYS * 86400,))
+        conn.execute("DELETE FROM log WHERE id <= (SELECT MAX(id) FROM log) - ?", (LOG_KEEP_ROWS,))

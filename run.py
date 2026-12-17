@@ -1,16 +1,23 @@
 """Container entry point: runs the web app and the cleanup worker side by side.
 
-If either process exits, the other is stopped and the container exits, so Docker's
-restart policy brings both back.
+Everything both print goes to the container log as usual and is also kept in the
+database (db.py), so the Log page can show it. If either process exits, the other
+is stopped and the container exits, so Docker's restart policy brings both back.
 """
+import queue
+import re
 import signal
 import subprocess
 import sys
+import threading
 import time
+
+import db
 
 # One gunicorn process keeps the sign-in lockout counts in one place; its threads serve
 # requests side by side, so a long upload or a playing video doesn't hold up the rest.
-# Extra gunicorn options can be given in GUNICORN_CMD_ARGS.
+# Extra gunicorn options can be given in GUNICORN_CMD_ARGS. Requests are logged by the
+# app itself (app.py), which leaves out the Log page's own refreshes.
 WEB = [
     sys.executable, "-m", "gunicorn", "app:app",
     "--bind", "0.0.0.0:5000",
@@ -20,35 +27,124 @@ WEB = [
     "--timeout", "60",
     "--graceful-timeout", "10",
     "--worker-tmp-dir", "/dev/shm",
-    "--access-logfile", "-",
 ]
 
-procs = [
-    subprocess.Popen([sys.executable, "worker.py"]),
-    subprocess.Popen(WEB),
-]
+WORKER_PREFIX = re.compile(r"^\[worker [^\]]*\] ")
+GUNICORN_PREFIX = re.compile(r"^\[[^\]]+\] \[\d+\] \[(\w+)\] ")
+GUNICORN_LEVELS = {"WARNING": "warn", "ERROR": "error", "CRITICAL": "error"}
+PRUNE_EVERY = 600
+
+lines: queue.Queue = queue.Queue()
+write_lock = threading.Lock()
 
 
-def stop(*_):
-    for p in procs:
+def classify(source: str, text: str) -> tuple[str, str]:
+    """The level and the message without the timestamp prefix (the database has the time)."""
+    level = "info"
+    if source == "worker":
+        text = WORKER_PREFIX.sub("", text)
+        if text.startswith("deleted"):
+            level = "ok"
+        elif text.startswith(("could not", "skipped")):
+            level = "warn"
+    else:
+        match = GUNICORN_PREFIX.match(text)
+        if match:
+            level = GUNICORN_LEVELS.get(match.group(1), "info")
+            text = text[match.end():]
+    if text.startswith("error") or re.search(r"Traceback|\b\w*(Error|Exception)\b:", text):
+        level = "error"
+    elif level == "info" and re.search(r"wrong password|locked out", text, re.I):
+        level = "warn"
+    return level, text
+
+
+def record(source: str, text: str) -> None:
+    level, message = classify(source, text)
+    lines.put((time.time(), source, level, message))
+
+
+def say(message: str) -> None:
+    print(f"[run] {message}", flush=True)
+    lines.put((time.time(), "system", "warn" if "exited" in message else "info", message))
+
+
+def pump(proc: subprocess.Popen, source: str) -> None:
+    """Pass a child's output to the container log and keep a copy for the Log page."""
+    for raw in proc.stdout:
+        sys.stdout.write(raw)
+        sys.stdout.flush()
+        text = raw.rstrip("\n")
+        if text.strip():
+            record(source, text)
+
+
+def drain() -> None:
+    batch = []
+    while True:
+        try:
+            batch.append(lines.get_nowait())
+        except queue.Empty:
+            break
+    if batch:
+        with write_lock:
+            db.add_log(batch)
+
+
+def writer() -> None:
+    """Save collected lines about once a second, and trim old ones now and then."""
+    last_prune = 0.0
+    while True:
+        time.sleep(1)
+        try:
+            drain()
+            if time.time() - last_prune > PRUNE_EVERY:
+                with write_lock:
+                    db.prune_log()
+                last_prune = time.time()
+        except Exception as exc:  # the log must never stop the app
+            print(f"[run] could not save log lines: {exc!r}", flush=True)
+
+
+def start(source: str, args: list[str]) -> subprocess.Popen:
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, bufsize=1, errors="replace")
+    threading.Thread(target=pump, args=(proc, source), daemon=True).start()
+    return proc
+
+
+threading.Thread(target=writer, daemon=True).start()
+say("starting potato")
+procs = {"worker": start("worker", [sys.executable, "worker.py"]), "web": start("web", WEB)}
+
+
+def finish(code: int) -> None:
+    for p in procs.values():
         if p.poll() is None:
             p.terminate()
-    for p in procs:
+    for p in procs.values():
         try:
             p.wait(timeout=10)
         except subprocess.TimeoutExpired:
             p.kill()
-    sys.exit(0)
+    time.sleep(0.2)  # let the last lines through
+    try:
+        drain()
+    except Exception:
+        pass
+    sys.exit(code)
+
+
+def stop(*_):
+    say("stopping")
+    finish(0)
 
 
 signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGINT, stop)
 
-while all(p.poll() is None for p in procs):
+while all(p.poll() is None for p in procs.values()):
     time.sleep(1)
-exited = next(p for p in procs if p.poll() is not None)
-print(f"[run] {exited.args[1] if len(exited.args) == 2 else 'gunicorn'} exited with code {exited.returncode}; stopping the container", flush=True)
-for p in procs:
-    if p.poll() is None:
-        p.terminate()
-sys.exit(exited.returncode or 1)
+name, exited = next((n, p) for n, p in procs.items() if p.poll() is not None)
+say(f"{name} exited with code {exited.returncode}; stopping the container")
+finish(exited.returncode or 1)

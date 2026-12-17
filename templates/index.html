@@ -31,6 +31,7 @@
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M14 17l5-5-5-5M19 12H8"/></symbol>
     <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7"/></symbol>
     <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
   </svg>
 
@@ -50,6 +51,7 @@
         <span class="chip" title="Files can't be added here">Read-only</span>
         <form id="upload-form" hidden><input type="hidden" name="path" value=""><input id="file-input" type="file" hidden></form>
         {% endif %}
+        <a class="btn icon" href="{{ url_for('log_page') }}" title="Log" aria-label="Log"><svg class="i"><use href="#i-log"/></svg></a>
         <button class="btn icon trash-btn" type="button" id="trash-btn" title="Scheduled for deletion" aria-label="Scheduled for deletion"><svg class="i"><use href="#i-trash"/></svg><span class="count" id="trash-count"{% if not trash_count %} hidden{% endif %}>{{ trash_count }}</span></button>
         <form method="post" action="{{ url_for('logout') }}">
           <button class="btn icon" type="submit" title="Sign out" aria-label="Sign out"><svg class="i"><use href="#i-logout"/></svg></button>

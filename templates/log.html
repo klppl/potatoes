@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Files">
+  <title>Log · Files</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_v) }}">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  </svg>
+
+  <header class="top">
+    <div class="wrap">
+      <div class="titlebar">
+        <a class="btn icon" href="{{ url_for('index') }}" title="Back to files" aria-label="Back to files"><svg class="i"><use href="#i-back"/></svg></a>
+        <h1>Log</h1>
+        <span class="live" id="live" title="New lines appear on their own"><i></i>Live</span>
+      </div>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="Show lines from">
+          <button type="button" data-source="worker">Worker</button>
+          <button type="button" data-source="web">Web</button>
+          <button type="button" data-source="all">All</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p class="summary" id="hint"></p>
+    <ol class="loglist" id="log"></ol>
+    <div class="empty" id="empty" hidden><span>Nothing logged here yet.</span></div>
+    <div class="more"><button class="btn" type="button" id="older" hidden>Load older</button></div>
+  </main>
+
+  <script>
+  (() => {
+    const $ = (s) => document.querySelector(s);
+    const DATA = {{ url_for('log_data') | tojson }};
+    const HINTS = {
+      worker: 'Everything the cleanup worker does: what it deleted, skipped or couldn’t delete, and why.',
+      web: 'Sign-ins, page loads, uploads and what was marked, restored or deleted now.',
+      all: 'Everything potato logged, newest first.',
+    };
+    const NAMES = { worker: 'Worker', web: 'Web', system: 'System' };
+    const list = $('#log'), older = $('#older'), empty = $('#empty'), live = $('#live');
+    let source = 'worker', newest = 0, oldest = 0, timer = null, busy = false;
+    try { source = localStorage.getItem('potato.logSource') || 'worker'; } catch {}
+
+    // Times in the viewer's own time zone: just the time for today, the date too otherwise.
+    const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const dayFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+    const when = (ts) => {
+      const d = new Date(ts * 1000);
+      return (d.toDateString() === new Date().toDateString() ? '' : dayFmt.format(d) + ' ') + timeFmt.format(d);
+    };
+    const row = (it) => {
+      const li = document.createElement('li');
+      li.className = 'lv-' + it.level;
+      li.innerHTML = '<time></time><span class="src"></span><span class="msg"></span>';
+      li.querySelector('time').textContent = when(it.ts);
+      li.querySelector('time').dateTime = new Date(it.ts * 1000).toISOString();
+      const src = li.querySelector('.src'); src.textContent = NAMES[it.source] || it.source; src.classList.add('s-' + it.source);
+      li.querySelector('.msg').textContent = it.line;
+      return li;
+    };
+    const fetchLines = async (params) => {
+      const res = await fetch(DATA + '?' + new URLSearchParams({ source, ...params }), { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+      if (res.status === 401) { location.reload(); throw new Error('signed out'); }
+      return res.json();
+    };
+    const show = () => { empty.hidden = list.children.length > 0; };
+
+    const load = async () => {
+      document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.source === source));
+      $('#hint').textContent = HINTS[source];
+      list.replaceChildren(); newest = oldest = 0; busy = true;
+      try {
+        const data = await fetchLines({});
+        list.append(...data.items.map(row));
+        if (data.items.length) { newest = data.items[0].id; oldest = data.items.at(-1).id; }
+        older.hidden = !data.more;
+      } catch { $('#hint').textContent = 'Couldn’t load the log. Check the connection and try again.'; }
+      busy = false;
+      show();
+    };
+    // New lines appear at the top every few seconds while the page is open.
+    const poll = async () => {
+      clearTimeout(timer);
+      if (!document.hidden && !busy) {
+        busy = true;
+        try {
+          const data = await fetchLines({ after: newest });
+          if (data.items.length) {
+            newest = data.items[0].id;
+            if (!oldest) oldest = data.items.at(-1).id;
+            list.prepend(...data.items.map(row));
+            show();
+          }
+          live.classList.remove('off');
+        } catch { live.classList.add('off'); }
+        busy = false;
+      }
+      timer = setTimeout(poll, 3000);
+    };
+    older.addEventListener('click', async () => {
+      older.disabled = true;
+      try {
+        const data = await fetchLines({ before: oldest });
+        list.append(...data.items.map(row));
+        if (data.items.length) oldest = data.items.at(-1).id;
+        older.hidden = !data.more;
+      } catch {}
+      older.disabled = false;
+    });
+    document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
+      source = b.dataset.source;
+      try { localStorage.setItem('potato.logSource', source); } catch {}
+      load();
+    }));
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+    load().then(() => { timer = setTimeout(poll, 3000); });
+  })();
+  </script>
+</body>
+</html>

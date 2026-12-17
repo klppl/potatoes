@@ -46,6 +46,11 @@ Delete now and Delete all now. Delete now only makes the item due; the worker st
 deleting, with the same checks, within a few seconds.
 Filters also has a switch for hidden files (names starting with a dot).
 
+The Log button at the top shows what potato logged, newest first: the worker's deletes,
+skips and errors, and the web app's sign-ins, uploads, marks and restores. `run.py` keeps
+a copy of everything both processes print in the database (the last 20,000 lines, up to 30
+days), and still passes it to the container log.
+
 `run.py` starts the web app (served by gunicorn: one process, 16 threads; add options in
 `GUNICORN_CMD_ARGS`) and the worker together and stops the container if either exits.
 `check_delete_isolation.py` runs during `docker build` and fails the build if delete, move

@@ -140,6 +140,11 @@ def can_write(directory: Path) -> bool:
         path = path.parent
 
 
+def note(message: str) -> None:
+    """A line for the container log and the Log page (run.py keeps a copy)."""
+    print(message, flush=True)
+
+
 def wants_json() -> bool:
     return request.headers.get("X-Requested-With") == "XMLHttpRequest"
 
@@ -150,6 +155,18 @@ def asset_version():
         return {"asset_v": int((Path(app.static_folder) / "app.css").stat().st_mtime)}
     except OSError:
         return {"asset_v": 0}
+
+
+# Not logged: assets, and what the Log page and trash list fetch while they're open.
+QUIET_GETS = ("/log/data", "/trash")
+
+
+@app.after_request
+def log_request(response):
+    if not (request.method == "GET" and (request.path.startswith("/static/") or request.path in QUIET_GETS)):
+        target = request.full_path.rstrip("?")
+        note(f"{request.method} {target} → {response.status_code} ({request.remote_addr})")
+    return response
 
 
 @app.before_request
@@ -194,13 +211,16 @@ def login():
             elif not locked:
                 failures.setdefault(ip, []).append(time.monotonic())
         if locked:
+            note(f"sign-in refused, locked out: {ip}")
             error, status = "Too many wrong passwords. Try again in 15 minutes.", 429
         elif correct:
+            note(f"signed in: {ip}")
             session.clear()
             session.permanent = True
             session["auth"] = True
             return redirect(next_url)
         else:
+            note(f"wrong password: {ip}")
             time.sleep(1)
             error, status = "Wrong password.", 401
     return render_template("login.html", configured=bool(PASSWORD), error=error, next=next_url), status
@@ -296,6 +316,7 @@ def upload():
                 saved += 1
         if not saved:
             raise ValueError("No files")
+        note(f"uploaded {saved} file{'' if saved == 1 else 's'} to {folder_arg(directory) or 'Home'}")
         flash(f"Uploaded {saved} file{'' if saved == 1 else 's'}.", "success")
         ok = True
     except (ValueError, OSError):
@@ -317,6 +338,7 @@ def mkdir():
         if not name or name in (".", ".."):
             raise ValueError("Invalid name")
         (parent / name).mkdir()
+        note(f"created folder: {relative(parent / name)}")
         flash(f"Created folder “{name}”.", "success")
     except FileExistsError:
         flash("A file or folder with that name already exists.", "error")
@@ -339,6 +361,7 @@ def delete():
             raise ValueError("Not found")
         st = path.stat() if path.exists() else path.lstat()
         db.mark(relative(path), path.is_dir() and not path.is_symlink(), st.st_size, int(st.st_mtime))
+        note(f"marked for deletion in {delay_text()}: {relative(path)}")
         flash(f"“{name}” will be deleted in {delay_text()}. Until then you can restore it: "
               "Filters → Show deleted.", "success")
     except (ValueError, OSError):
@@ -355,6 +378,7 @@ def restore():
     while parent and parent not in marks:
         parent = posixpath.dirname(parent)
     if db.unmark(rel):
+        note(f"restored: {rel}")
         ok, message = True, f"Restored “{posixpath.basename(rel)}”."
     elif parent:
         ok, message = False, f"It's inside “{parent}”, which is marked for deletion. Restore that folder instead."
@@ -391,9 +415,36 @@ def delete_now():
     """Make one marked item (path) or all of them (all=1) due now. worker.py deletes them."""
     if request.form.get("all") == "1":
         count = db.expedite()
+        note(f"delete now: everything ({count} item{'' if count == 1 else 's'})")
     else:
-        count = db.expedite(request.form.get("path", ""))
+        rel = request.form.get("path", "")
+        count = db.expedite(rel)
+        note(f"delete now: {rel}" if count else f"delete now: nothing to do for {rel}")
     return jsonify(ok=count > 0, count=count), (200 if count else 409)
+
+
+LOG_SOURCES = ("worker", "web", "system")
+
+
+@app.route("/log")
+def log_page():
+    return render_template("log.html")
+
+
+@app.route("/log/data")
+def log_data():
+    """Log lines for the Log page, newest first. source: worker, web, system, or all."""
+    source = request.args.get("source", "all")
+    source = source if source in LOG_SOURCES else None
+    limit = 200
+
+    def int_arg(name):
+        value = request.args.get(name, "")
+        return int(value) if value.isdigit() else None
+
+    rows = db.read_log(source, before=int_arg("before"), after=int_arg("after"), limit=limit)
+    items = [{"id": r["id"], "ts": r["ts"], "source": r["source"], "level": r["level"], "line": r["line"]} for r in rows]
+    return jsonify(ok=True, items=items, more=len(rows) == limit)
 
 
 if __name__ == "__main__":
