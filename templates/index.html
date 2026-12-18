@@ -173,6 +173,7 @@
         <p class="note" id="sheet-note" hidden></p>
         <button class="btn" type="button" data-close>Cancel</button>
       </div>
+      <dl class="specs" id="sheet-specs" aria-live="polite" hidden></dl>
     </div>
   </dialog>
 
@@ -451,6 +452,28 @@
       }
       confirmDlg.showModal(); confirmDlg.focus();
     };
+    // A video's technical details, read when its sheet opens and kept until the page reloads.
+    const specsSeen = new Map();
+    const showSpecs = async (row) => {
+      const box = $('#sheet-specs'), rel = row.dataset.rel, key = rel + '|' + row.dataset.sizeH;
+      box.hidden = row.dataset.kind !== 'video';
+      if (box.hidden) return;
+      const fill = (text) => box.replaceChildren(Object.assign(document.createElement('dd'), { className: 'wide', textContent: text }));
+      if (!specsSeen.has(key)) {
+        fill('Reading video details…');
+        let data = null;
+        try {
+          const res = await fetch({{ url_for('video_info') | tojson }} + '?' + new URLSearchParams({ path: rel }), { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+          data = await res.json();
+        } catch {}
+        if (data && data.ok) specsSeen.set(key, data.specs);
+        if (current !== row) return;   // another item was opened meanwhile
+        if (!specsSeen.has(key)) { fill((data && data.error) || "Couldn't read this video's details."); return; }
+      }
+      box.replaceChildren(...specsSeen.get(key).flatMap((s) => [
+        Object.assign(document.createElement('dt'), { textContent: s.label }),
+        Object.assign(document.createElement('dd'), { textContent: s.text })]));
+    };
     const openSheet = (row) => {
       current = row;
       const dir = row.dataset.dir === '1', deleted = row.dataset.deleted === '1', own = row.dataset.ownMark === '1';
@@ -468,6 +491,7 @@
       const note = $('#sheet-note');
       note.hidden = !deleted;
       note.textContent = deleted ? purgeText(row) + (own ? '' : '. Restore that folder to get it back.') : '';
+      showSpecs(row);
       sheet.showModal(); sheet.focus();
     };
     $('#sheet-delete').addEventListener('click', () => { sheet.close(); openConfirm([current]); });

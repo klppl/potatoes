@@ -213,6 +213,8 @@ Other variables:
 - **Select** (next to Filters) lets you pick several items to copy, move, delete or shrink
   together. Copies and moves run in the background with a progress card. Nothing is ever
   overwritten: if a name is taken, the new item gets a number, as in `file (1).txt`.
+- **Tap a video** to see its format at the bottom of the window: length, codec, resolution, audio and
+  subtitles.
 - **Upload** and **New folder** appear in folders potato can write to.
 - **Filters** shows hidden files and items in the trash. Sort by **Largest** shows the biggest
   folders first, once potato has counted them in the background. On a big library the first count

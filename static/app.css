@@ -122,6 +122,13 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .dlg .stack { display: grid; gap: 8px; }
 .dlg .stack .btn { width: 100%; border-radius: 12px; justify-content: flex-start; }
 .dlg .stack .btn.danger-text { color: var(--danger); }
+/* Room for the usual four lines is kept while they load, so the buttons above don't move. */
+.dlg .specs { display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 2px 12px; margin: 0 4px;
+  min-height: 5.75rem; color: var(--muted); font-size: .8125rem; line-height: 1.375rem; }
+.dlg .specs[hidden] { display: none; }
+@media (max-width: 600px) { .dlg .specs { min-height: 7.25rem; } }   /* the Video line can wrap */
+.dlg .specs dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.dlg .specs .wide { grid-column: 1 / -1; }
 .dlg .row2 { display: flex; gap: 8px; justify-content: flex-end; }
 .dlg .row2 .btn { flex: 1; }
 .dlg input[type=text] { height: 48px; width: 100%; padding: 0 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }

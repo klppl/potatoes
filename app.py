@@ -3,6 +3,7 @@ import os
 import posixpath
 import secrets
 import shutil
+import subprocess
 import threading
 import time
 from datetime import datetime, timedelta
@@ -621,6 +622,18 @@ def folder_sizes(directory: Path) -> dict[str, int] | None:
             size_thread.start()
         size_cond.notify()
     return None
+
+
+@app.route("/video-info")
+def video_info():
+    """A video's format and technical details, for the bottom of its action sheet."""
+    try:
+        path = safe_path(request.args.get("path", ""))
+        if not path.is_file() or not media.is_video(path):
+            raise ValueError("Not a video")
+        return jsonify(ok=True, specs=media.specs(media.probe(path, timeout=30), path))
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        return jsonify(ok=False, error="Couldn't read this video's details."), 400
 
 
 @app.route("/sizes")

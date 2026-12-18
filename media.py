@@ -35,10 +35,10 @@ def output_name(name: str) -> str:
     return name if ext.lower() in MP4_EXTS | {".mkv"} else stem + ".mkv"
 
 
-def probe(path: Path) -> dict:
+def probe(path: Path, timeout: int = 120) -> dict:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
-        capture_output=True, text=True, timeout=120)
+        capture_output=True, text=True, timeout=timeout)
     if out.returncode != 0:
         raise ValueError("ffprobe couldn't read it: " + (out.stderr.strip().splitlines() or ["unknown error"])[-1])
     return json.loads(out.stdout)
@@ -58,6 +58,87 @@ def duration(info: dict) -> float:
         return 0.0
 
 
+def hdr_kind(video: dict) -> str | None:
+    """"HDR" or "Dolby Vision", or None for a normal (SDR) video track."""
+    if any("DOVI" in (sd.get("side_data_type") or "") or "Dolby Vision" in (sd.get("side_data_type") or "")
+           for sd in video.get("side_data_list", [])):
+        return "Dolby Vision"
+    return "HDR" if video.get("color_transfer") in ("smpte2084", "arib-std-b67") else None
+
+
+CODEC_NAMES = {"h264": "H.264", "hevc": "HEVC (x265)", "av1": "AV1", "vp9": "VP9", "vp8": "VP8", "mpeg4": "MPEG-4",
+               "msmpeg4v3": "DivX 3", "mpeg2video": "MPEG-2", "mpeg1video": "MPEG-1", "vc1": "VC-1", "wmv3": "WMV 9",
+               "aac": "AAC", "ac3": "Dolby Digital", "eac3": "Dolby Digital Plus", "truehd": "Dolby TrueHD",
+               "dts": "DTS", "mp3": "MP3", "mp2": "MP2", "flac": "FLAC", "opus": "Opus", "vorbis": "Vorbis",
+               "wmav2": "WMA", "alac": "ALAC"}
+CONTAINERS = {"matroska": "MKV", "mov": "MP4", "avi": "AVI", "asf": "WMV", "mpegts": "MPEG-TS", "mpeg": "MPEG",
+              "flv": "FLV", "ogg": "OGG"}
+CHANNELS = {1: "mono", 2: "stereo", 6: "5.1", 7: "6.1", 8: "7.1"}
+LANGUAGES = {"eng": "English", "fre": "French", "fra": "French", "spa": "Spanish", "ger": "German", "deu": "German",
+             "ita": "Italian", "por": "Portuguese", "jpn": "Japanese", "chi": "Chinese", "zho": "Chinese",
+             "kor": "Korean", "rus": "Russian", "dut": "Dutch", "nld": "Dutch", "swe": "Swedish", "nor": "Norwegian",
+             "dan": "Danish", "fin": "Finnish", "pol": "Polish", "ara": "Arabic", "hin": "Hindi", "tur": "Turkish"}
+
+
+def _number(value) -> float:
+    """A number from ffprobe, which writes them as text, "24000/1001" included. 0 if there is none."""
+    try:
+        top, _, bottom = str(value).partition("/")
+        return float(top) / float(bottom or 1)
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+
+
+def _rate(bits: float) -> str:
+    return f"{bits / 1e6:.1f} Mb/s" if bits >= 1e6 else f"{bits / 1e3:.0f} kb/s"
+
+
+def _length(seconds: float) -> str:
+    minutes, secs = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes:02d} min" if hours else f"{minutes} min {secs:02d} s" if minutes else f"{secs} s"
+
+
+def _codec(stream: dict) -> str:
+    name = stream.get("codec_name") or "unknown"
+    return CODEC_NAMES.get(name, name.upper())
+
+
+def _language(stream: dict) -> str:
+    code = (stream.get("tags", {}).get("language") or "").lower()
+    return "" if code in ("", "und") else LANGUAGES.get(code, code)
+
+
+def _some(items: list[str], most: int) -> str:
+    """The first few different items, and how many more there are."""
+    items = list(dict.fromkeys(items))
+    return ", ".join(items[:most]) + (f" and {len(items) - most} more" if len(items) > most else "")
+
+
+def specs(info: dict, path: Path) -> list[dict]:
+    """A video's format and technical details, as short labelled lines for people."""
+    form, streams = info.get("format", {}), info.get("streams", [])
+    kind = (form.get("format_name") or "").split(",")[0]
+    container = {".webm": "WebM", ".mov": "MOV"}.get(path.suffix.lower()) or CONTAINERS.get(kind, kind.upper())
+    total = _number(form.get("bit_rate"))
+    lines = [("File", [container, _length(duration(info)) if duration(info) else "", _rate(total) if total else ""])]
+    video = main_video(info)
+    if video:
+        fps = _number(video.get("avg_frame_rate")) or _number(video.get("r_frame_rate"))
+        deep = next((f"{bits}-bit" for bits in (10, 12) if f"p{bits}" in (video.get("pix_fmt") or "")
+                     or f"p0{bits}" in (video.get("pix_fmt") or "")), "")
+        size = f"{video['width']}×{video['height']}" if video.get("width") and video.get("height") else ""
+        lines.append(("Video", [_codec(video), size, f"{fps:.2f}".rstrip("0").rstrip(".") + " fps" if fps else "",
+                                deep, hdr_kind(video) or ""]))
+    audio = [" ".join(filter(None, [_language(s), _codec(s), CHANNELS.get(s.get("channels"), "")]))
+             for s in streams if s.get("codec_type") == "audio"]
+    lines.append(("Audio", [_some(audio, 3) or "none"]))
+    subs = [_language(s) or "unknown language" for s in streams if s.get("codec_type") == "subtitle"]
+    if subs:
+        lines.append(("Subtitles", [_some(subs, 4)]))
+    return [{"label": label, "text": " · ".join(filter(None, parts))} for label, parts in lines]
+
+
 def skip_reason(info: dict, opts: dict) -> str | None:
     """Why this video should be left alone with this preset, or None."""
     video = main_video(info)
@@ -65,11 +146,8 @@ def skip_reason(info: dict, opts: dict) -> str | None:
         return "It has no video track."
     if duration(info) <= 0:
         return "Its length can't be read."
-    if video.get("color_transfer") in ("smpte2084", "arib-std-b67"):
-        return "It's HDR, which this would lose."
-    if any("DOVI" in (sd.get("side_data_type") or "") or "Dolby Vision" in (sd.get("side_data_type") or "")
-           for sd in video.get("side_data_list", [])):
-        return "It's Dolby Vision, which this would lose."
+    if hdr_kind(video):
+        return f"It's {hdr_kind(video)}, which this would lose."
     target = "hevc" if opts["codec"] == "x265" else "av1"
     smaller = opts["height"] and int(video.get("height") or 0) > opts["height"]
     if opts["skip_same"] and video.get("codec_name") == target and not smaller:
