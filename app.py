@@ -62,6 +62,11 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
 )
 PASSWORD = os.environ.get("POTATO_PASSWORD", "")
+# What a sign-in cookie holds: it only counts for the password it was made with, so changing or
+# removing the password signs every device out.
+SIGN_IN = hmac.new(app.secret_key.encode(), PASSWORD.encode(), "sha256").hexdigest()
+if not PASSWORD and not DEV:
+    print("[app] POTATO_PASSWORD is not set: potato is locked until you add it to the container settings", flush=True)
 MAX_FAILURES, LOCKOUT_SECONDS = 10, 15 * 60
 failures: dict[str, list[float]] = {}
 failures_lock = threading.Lock()  # gunicorn serves requests on several threads
@@ -255,9 +260,13 @@ def session_length():
     app.permanent_session_lifetime = timedelta(days=settings.get("session_days"))
 
 
+def signed_in() -> bool:
+    return DEV or (bool(PASSWORD) and hmac.compare_digest(str(session.get("auth", "")).encode(), SIGN_IN.encode()))
+
+
 @app.before_request
 def require_login():
-    if DEV or request.endpoint in ("login", "static") or session.get("auth"):
+    if request.endpoint in ("login", "static") or signed_in():
         return None
     if wants_json() or request.method != "GET":
         return jsonify(ok=False, error="Sign in required"), 401
@@ -281,7 +290,7 @@ def safe_next(target: str) -> str:
 @app.route("/login", methods=["GET", "POST"])
 def login():
     next_url = safe_next(request.values.get("next", ""))
-    if DEV or session.get("auth"):
+    if signed_in():
         return redirect(next_url)
     error = None
     status = 200
@@ -303,7 +312,7 @@ def login():
             note(f"signed in: {ip}")
             session.clear()
             session.permanent = True
-            session["auth"] = True
+            session["auth"] = SIGN_IN
             return redirect(next_url)
         else:
             note(f"wrong password: {ip}")

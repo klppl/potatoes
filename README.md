@@ -200,7 +200,7 @@ Other variables:
 
 | Variable | Purpose |
 | --- | --- |
-| `POTATO_PASSWORD` | Required. The sign-in password. Without it nobody can sign in. Ten wrong tries from one address lock it out for 15 minutes. |
+| `POTATO_PASSWORD` | Required. The sign-in password. Without it potato is locked, also for devices that were signed in. Changing it signs every device out. Ten wrong tries from one address lock it out for 15 minutes. |
 | `PUID`, `PGID` | User and group potato runs as. Default `99` and `100` (Unraid's nobody:users). |
 | `UMASK` | Permissions for new files and folders. Default `000` (folders 777, files 666, as on Unraid's shares). |
 | `TZ` | Time zone for times in the app, for example `Europe/London`. |
