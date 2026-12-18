@@ -245,32 +245,11 @@
         <span class="ficon k-potato"><svg class="i"><use href="#i-potato"/></svg></span>
         <div style="min-width:0"><h2>Potato: shrink videos</h2><p id="potato-sub">Counting videos…</p></div>
       </div>
-      <label class="field"><span>Codec</span>
-        <select name="codec">
-          <option value="x265">x265 (HEVC): plays almost anywhere</option>
-          <option value="av1">AV1: smallest, newer devices only</option>
-        </select></label>
-      <label class="field"><span>Quality</span>
-        <select name="quality">
-          <option value="high">Higher quality</option>
-          <option value="balanced" selected>Balanced</option>
-          <option value="small">Smaller files</option>
-        </select></label>
-      <label class="field"><span>Resolution</span>
-        <select name="height">
-          <option value="0">Keep as is</option>
-          <option value="1080">1080p at most</option>
-          <option value="720">720p at most</option>
-          <option value="480">480p at most</option>
-        </select></label>
-      <label class="field"><span>Audio</span>
-        <select name="audio">
-          <option value="keep">Keep as is</option>
-          <option value="aac">AAC stereo (smaller)</option>
-        </select></label>
-      <label class="switch"><span><b>Skip videos already in this codec</b><small>Unless they’re bigger than the resolution above</small></span>
-        <input type="checkbox" name="skip_same" value="1" checked><i aria-hidden="true"></i></label>
-      <p class="note">One video at a time, in the work folder. Each original stays in place until its smaller version is ready, then goes to the trash as “name.old” for {{ delay_text }}. HDR videos are skipped.</p>
+      <label class="field"><span>Preset</span><select name="preset" id="potato-preset"></select></label>
+      <p class="note" id="potato-summary"></p>
+      <label class="numopt"><span><b>Minimum saving</b><small>Keep the original unless the new file is at least this much smaller</small></span>
+        <span class="num"><input type="number" name="min_saving" min="0" max="90" step="1" inputmode="decimal" required><em>%</em></span></label>
+      <p class="note">One video at a time, in the work folder. Each original stays in place until its smaller version is ready, then goes to the trash as “name.old” for {{ delay_text }}. HDR videos are skipped. Presets, processors and priority are in Options.</p>
       <p class="note err" id="potato-error" hidden></p>
       <div class="row2">
         <button class="btn" type="button" data-close>Cancel</button>
@@ -296,19 +275,74 @@
   <dialog id="options" tabindex="-1">
     <form class="dlg" id="options-form" novalidate>
       <h2>Options</h2>
-      {% for entry in options %}{% set o = entry.option %}{% set locked = entry.source == 'env' %}
+      {% for section, title in [('general', ''), ('potato', 'Potato')] %}
+      {% if title %}<h3 class="opt-section"><svg class="i"><use href="#i-potato"/></svg>{{ title }}</h3>{% endif %}
+      {% for entry in options if entry.option.section == section %}{% set o = entry.option %}{% set locked = entry.source == 'env' %}
       <div class="opt{% if locked %} locked{% endif %}">
         {% if o.kind == 'switch' %}
         <label class="switch"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
           <input type="checkbox" name="{{ o.key }}" value="1"{% if entry.value %} checked{% endif %}{% if locked %} disabled{% endif %}><i aria-hidden="true"></i></label>
+        {% elif o.kind in ('choice', 'preset') %}
+        <label class="numopt wide"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
+          <select name="{{ o.key }}" id="opt-{{ o.key }}" data-value="{{ entry.value }}"{% if locked %} disabled{% endif %}>
+            {% if o.kind == 'choice' %}{% for value, label in o.choices %}<option value="{{ value }}"{% if value == entry.value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            {% else %}{% for p in presets %}<option value="{{ p.id }}"{% if p.id == entry.value %} selected{% endif %}>{{ p.name }}</option>{% endfor %}{% endif %}
+          </select></label>
+        {% elif o.kind == 'cpus' %}
+        <label class="numopt wide"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
+          <span class="num"><input type="text" name="{{ o.key }}" value="{{ entry.value }}" placeholder="All {{ cpu_count }}" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" class="cpus"{% if locked %} disabled{% endif %}></span></label>
         {% else %}
         <label class="numopt"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
           <span class="num"><input type="number" name="{{ o.key }}" value="{{ '%g' % entry.value }}" min="{{ '%g' % o.minimum }}" max="{{ '%g' % o.maximum }}" step="{{ '%g' % o.step }}" inputmode="decimal" required{% if locked %} disabled{% endif %}><em>{{ o.unit }}</em></span></label>
         {% endif %}
         {% if locked %}<p class="lock">Set by the {{ o.env }} variable in the container settings.</p>{% endif %}
       </div>
+      {% if o.key == 'shrink_preset' %}
+      <div class="opt">
+        <div class="numopt"><span><b>Presets</b><small>The built-in ones can’t change, but you can duplicate them and edit the copy.</small></span></div>
+        <ul class="tlist presets" id="preset-list"></ul>
+      </div>
+      {% endif %}
+      {% endfor %}
       {% endfor %}
       <p class="note err" id="options-error" hidden></p>
+      <div class="row2">
+        <button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="preset-edit" tabindex="-1">
+    <form class="dlg" id="preset-form" novalidate>
+      <h2 id="pe-title">Preset</h2>
+      <input type="hidden" name="id">
+      <label class="field"><span>Name</span><input type="text" name="name" maxlength="60" autocomplete="off" required></label>
+      <label class="field"><span>Codec</span>
+        <select name="codec">
+          <option value="x265">x265 (HEVC): plays almost anywhere</option>
+          <option value="av1">AV1: smallest, newer devices only</option>
+        </select></label>
+      <label class="field"><span>Quality</span><span class="num"><input type="number" name="crf" step="1" inputmode="numeric" required><em id="pe-crf-hint"></em></span></label>
+      <label class="field"><span>Speed</span><select name="speed"></select></label>
+      <label class="field"><span>Resolution</span>
+        <select name="height">
+          <option value="0">Keep as is</option>
+          <option value="2160">2160p (4K) at most</option>
+          <option value="1440">1440p at most</option>
+          <option value="1080">1080p at most</option>
+          <option value="720">720p at most</option>
+          <option value="480">480p at most</option>
+        </select></label>
+      <label class="field"><span>Audio</span>
+        <select name="audio">
+          <option value="keep">Keep as is</option>
+          <option value="aac">AAC stereo (smaller)</option>
+        </select></label>
+      <label class="switch"><span><b>Skip videos already in this codec</b><small>Unless they’re bigger than the resolution above</small></span>
+        <input type="checkbox" name="skip_same" value="1"><i aria-hidden="true"></i></label>
+      <p class="note">Quality is the encoder’s CRF: lower looks better and makes bigger files. A slower speed makes smaller files at the same quality, but takes longer.</p>
+      <p class="note err" id="pe-error" hidden></p>
       <div class="row2">
         <button class="btn" type="button" data-close>Cancel</button>
         <button class="btn primary" type="submit">Save</button>
@@ -804,21 +838,24 @@
     // worker.py shrinks them one at a time. A card follows the queue while it runs.
     const potatoDlg = $('#potato'), potatoForm = $('#potato-form'), potatoGo = $('#potato-go'), potatoErr = $('#potato-error');
     let potatoPaths = [];
-    const potatoFields = ['codec', 'quality', 'height', 'audio', 'skip_same'];
-    const potatoOptions = () => Object.fromEntries(potatoFields.map((k) => {
-      const el = potatoForm.elements[k]; return [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value];
-    }));
+    // Presets, kept up to date by the Options dialog and the potato preview.
+    let PRESETS = {{ presets | tojson }};
+    const potatoPreset = $('#potato-preset'), potatoSummary = $('#potato-summary');
+    const fillPresetSelect = (sel, chosen) => {
+      sel.replaceChildren(...PRESETS.map((p) => new Option(p.name, p.id, p.id === chosen, p.id === chosen)));
+      if (!PRESETS.some((p) => p.id === chosen) && PRESETS.length) sel.value = PRESETS[0].id;
+    };
+    const showPresetSummary = () => {
+      const p = PRESETS.find((x) => x.id === potatoPreset.value);
+      potatoSummary.textContent = p ? p.summary + '.' : '';
+    };
+    potatoPreset.addEventListener('change', showPresetSummary);
     const openPotato = async (rowsIn) => {
       potatoPaths = rowsIn.map((r) => r.dataset.rel);
       potatoErr.hidden = true; potatoGo.disabled = true;
-      try {
-        const saved = JSON.parse(localStorage.getItem('potato.shrink') || 'null') || {};
-        potatoFields.forEach((k) => {
-          const el = potatoForm.elements[k];
-          if (saved[k] === undefined) return;
-          if (el.type === 'checkbox') el.checked = saved[k] === '1'; else el.value = saved[k];
-        });
-      } catch {}
+      fillPresetSelect(potatoPreset, $('#opt-shrink_preset')?.dataset.value); showPresetSummary();
+      const minField = potatoForm.elements.min_saving;
+      if (!minField.value) minField.value = $('#options-form [name=shrink_min_saving]')?.value || 5;
       const sub = $('#potato-sub');
       sub.textContent = 'Counting videos…';
       potatoDlg.showModal(); potatoDlg.focus();
@@ -827,6 +864,8 @@
         const res = await fetch({{ url_for('potato_preview') | tojson }} + '?' + q, { headers: XHR });
         if (res.status === 401) { location.reload(); return; }
         const d = await res.json();
+        if (d.presets) { PRESETS = d.presets; fillPresetSelect(potatoPreset, d.preset); showPresetSummary(); }
+        if (d.min_saving !== undefined) minField.value = d.min_saving;
         if (d.problem) { sub.textContent = d.problem; return; }
         if (!d.count) {
           sub.textContent = d.blocked ? 'These videos are in read-only folders, so they can’t be replaced.' : 'There are no videos here.';
@@ -839,9 +878,12 @@
     };
     potatoForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const opts = potatoOptions();
-      try { localStorage.setItem('potato.shrink', JSON.stringify(opts)); } catch {}
-      const body = new URLSearchParams(opts); potatoPaths.forEach((p) => body.append('path', p));
+      const minField = potatoForm.elements.min_saving;
+      if (!minField.checkValidity()) {
+        potatoErr.textContent = 'Minimum saving: use 0 to 90 %.'; potatoErr.hidden = false; minField.focus(); return;
+      }
+      const body = new URLSearchParams({ preset: potatoPreset.value, min_saving: minField.value });
+      potatoPaths.forEach((p) => body.append('path', p));
       potatoGo.disabled = true;
       let d = { ok: false };
       try {
@@ -958,7 +1000,7 @@
         optErr.hidden = false; bad.focus(); return;
       }
       const fields = {};
-      optForm.querySelectorAll('input:enabled').forEach((i) => { fields[i.name] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
+      optForm.querySelectorAll('input:enabled, select:enabled').forEach((i) => { fields[i.name] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
       const r = await post({{ url_for('save_options') | tojson }}, fields);
       if (!r) return;
       if (!r.ok) { optErr.textContent = r.error || 'Couldn’t save the options.'; optErr.hidden = false; return; }
@@ -967,6 +1009,93 @@
         try { sessionStorage.setItem('potato.toasts', JSON.stringify([['Options saved.', 'success']])); } catch {}
         location.reload();
       }
+    });
+
+    // Presets (Options → Potato): built-in ones can only be duplicated; your own can be edited and
+    // removed. Changes are saved at once, apart from the default preset, which Save keeps.
+    const presetList = $('#preset-list'), peDlg = $('#preset-edit'), peForm = $('#preset-form'), peErr = $('#pe-error');
+    const defaultSelect = $('#opt-shrink_preset');
+    const SPEEDS = { x265: ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow'],
+      av1: Array.from({ length: 14 }, (_, n) => String(n)) };
+    const CRF = { x265: { min: 0, max: 51, def: 26, hint: '0–51, 22–30 is typical' }, av1: { min: 0, max: 63, def: 35, hint: '0–63, 30–40 is typical' } };
+    const speedLabel = (codec, v) => codec === 'x265' ? v + (v === 'medium' ? ' (default)' : '')
+      : v + (v === '7' ? ' (default)' : v === '0' ? ' (slowest)' : v === '13' ? ' (fastest)' : '');
+    const setCodec = (codec, speed, crf) => {
+      const sp = peForm.elements.speed;
+      sp.replaceChildren(...SPEEDS[codec].map((v) => new Option(speedLabel(codec, v), v)));
+      sp.value = SPEEDS[codec].includes(speed) ? speed : (codec === 'x265' ? 'medium' : '7');
+      const c = CRF[codec], field = peForm.elements.crf;
+      field.min = c.min; field.max = c.max; $('#pe-crf-hint').textContent = c.hint;
+      field.value = crf ?? c.def;
+    };
+    peForm.elements.codec.addEventListener('change', () => setCodec(peForm.elements.codec.value));
+    const freeName = (name) => {
+      const taken = new Set(PRESETS.map((p) => p.name.toLowerCase()));
+      const base = name.slice(0, 52) + ' copy';
+      let n = 2, candidate = base;
+      while (taken.has(candidate.toLowerCase())) candidate = base + ' ' + n++;
+      return candidate;
+    };
+    const editPreset = (p, copy) => {
+      peForm.reset(); peErr.hidden = true;
+      $('#pe-title').textContent = copy ? 'New preset' : 'Edit preset';
+      const f = peForm.elements;
+      f.id.value = copy ? '' : p.id;
+      f.name.value = copy ? freeName(p.name) : p.name;
+      f.codec.value = p.codec; setCodec(p.codec, p.speed, p.crf);
+      f.height.value = String(p.height); f.audio.value = p.audio; f.skip_same.checked = p.skip_same;
+      peDlg.showModal(); peDlg.focus();
+    };
+    const presetsChanged = (r) => {
+      PRESETS = r.presets;
+      if (defaultSelect) {
+        const chosen = defaultSelect.disabled ? r.default : (PRESETS.some((p) => p.id === defaultSelect.value) ? defaultSelect.value : r.default);
+        fillPresetSelect(defaultSelect, chosen);
+        defaultSelect.dataset.value = r.default;
+      }
+      renderPresets();
+    };
+    const renderPresets = () => {
+      if (!presetList) return;
+      presetList.replaceChildren(...PRESETS.map((p) => {
+        const li = document.createElement('li');
+        li.innerHTML = '<div class="t"><b></b><small></small></div><div class="ta"></div>';
+        li.querySelector('b').textContent = p.name;
+        li.querySelector('small').textContent = (p.builtin ? 'Built-in · ' : '') + p.summary;
+        const acts = li.querySelector('.ta');
+        const add = (label, cls, fn) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'btn ' + cls; b.textContent = label;
+          b.addEventListener('click', fn); acts.append(b);
+        };
+        add('Duplicate', '', () => editPreset(p, true));
+        if (!p.builtin) {
+          add('Edit', '', () => editPreset(p, false));
+          add('Remove', 'danger-text', async () => {
+            if (!confirm(`Remove the preset “${p.name}”?`)) return;
+            const r = await post({{ url_for('delete_preset') | tojson }}, { id: p.id });
+            if (!r) return;
+            if (!r.ok) { toast(r.error || 'Couldn’t remove it.', 'error'); return; }
+            presetsChanged(r); toast(`Removed “${p.name}”.`, 'success');
+          });
+        }
+        return li;
+      }));
+    };
+    renderPresets();
+    peForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = peForm.elements;
+      if (!f.name.value.trim()) { peErr.textContent = 'Give the preset a name.'; peErr.hidden = false; f.name.focus(); return; }
+      if (!f.crf.checkValidity()) { peErr.textContent = `Quality: use ${f.crf.min} to ${f.crf.max}.`; peErr.hidden = false; f.crf.focus(); return; }
+      const fields = { name: f.name.value, codec: f.codec.value, crf: f.crf.value, speed: f.speed.value,
+        height: f.height.value, audio: f.audio.value, skip_same: f.skip_same.checked ? '1' : '0' };
+      if (f.id.value) fields.id = f.id.value;
+      const r = await post({{ url_for('save_preset') | tojson }}, fields);
+      if (!r) return;
+      if (!r.ok) { peErr.textContent = r.error || 'Couldn’t save the preset.'; peErr.hidden = false; return; }
+      peDlg.close(); presetsChanged(r);
+      toast(f.id.value ? 'Preset saved.' : `Added “${fields.name.trim()}”.`, 'success');
     });
 
     // The file list may be out of date after changes in the trash: reload it.

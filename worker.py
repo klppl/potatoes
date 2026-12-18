@@ -19,6 +19,7 @@ from pathlib import Path
 
 import db
 import media
+import presets
 import settings
 
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
@@ -438,9 +439,17 @@ def copy_file(src: Path, dest: Path, report) -> None:
 
 
 def encode(cmd: list[str], seconds: float, progress: ShrinkProgress) -> None:
-    """Run ffmpeg at the lowest priority, following its progress. Cancelling stops it."""
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            preexec_fn=lambda: os.nice(19))
+    """Run ffmpeg on the CPUs and at the priority set in Options, following its progress.
+    Cancelling stops it."""
+    cpus, nice = settings.shrink_cpus(), settings.shrink_nice()
+
+    def limit():
+        if cpus:
+            os.sched_setaffinity(0, cpus)
+        if nice:
+            os.nice(nice)
+
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=limit)
     errors: list[str] = []
     reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)
     reader.start()
@@ -508,7 +517,7 @@ def run_shrink(job) -> None:
     temp = old = src = None
     swapped = False
     try:
-        opts = media.parse_options(json.loads(job["options"]))
+        opts, min_saving = presets.from_job(job["options"])
         src = target_for(src_rel)
         if src.is_symlink() or not src.is_file():
             raise ValueError("it's no longer there")
@@ -526,7 +535,10 @@ def run_shrink(job) -> None:
         with db.connect() as conn:
             conn.execute("UPDATE shrinks SET src_size = ?, started_at = ? WHERE id = ?",
                          (before.st_size, int(time.time()), shrink_id))
-        log(f"shrinking {src_rel} ({human(before.st_size)}): {media.describe(opts)}")
+        cpus = settings.shrink_cpus()
+        log(f"shrinking {src_rel} ({human(before.st_size)}) with {opts['name']}: {presets.describe(opts)}; "
+            f"at least {min_saving:g}% smaller; CPUs {settings.cpu_text(cpus) if cpus else 'all'}, "
+            f"priority {settings.PRIORITIES[settings.get('shrink_priority')][0].lower()}")
 
         jobdir.mkdir(exist_ok=True)
         work_src = jobdir / ("source" + src.suffix.lower())
@@ -547,7 +559,7 @@ def run_shrink(job) -> None:
         progress.update("checking", 0, force=True)
         media.check_output(info, media.probe(work_out))
         new_size = work_out.stat().st_size
-        if new_size > before.st_size * (1 - media.MIN_SAVING):
+        if new_size > before.st_size * (1 - min_saving / 100):
             note = (f"Not worth it: the new file would be {human(new_size)}, "
                     + (f"only {percent_saved(before.st_size, new_size)} smaller." if new_size < before.st_size else "no smaller.")
                     + " The original was kept.")

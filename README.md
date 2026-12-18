@@ -49,6 +49,10 @@ dialog applies, or else the default.
 | Read-only mode: no uploads, new folders, copies, moves or deletes, and the worker pauses. Restore still works. | `POTATO_READ_ONLY` (`1` or `0`) | off |
 | Stay signed in for | `POTATO_SESSION_DAYS` | `30` days |
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
+| Potato default preset: picked first in the potato dialog | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
+| Potato minimum saving: keep the original unless the new file is at least this much smaller (the dialog can change it for one job) | `POTATO_SHRINK_MIN_SAVING` | `5` % |
+| Potato processors: the CPUs the encoder may use, numbered as in Unraid's CPU pinning (`0-3`, `2,3,6,7`) | `POTATO_SHRINK_CPUS` | all |
+| Potato priority: `lowest`, `low` or `normal` | `POTATO_SHRINK_PRIORITY` | `lowest` |
 
 A variable that isn't valid is ignored, with a warning on the Log page.
 
@@ -100,18 +104,25 @@ taken gets a number, as in `file (1).txt`.
 ## Potato: shrinking videos
 
 The potato button on a video or a folder (also in the action sheet and the selection bar) opens
-the shrink dialog: codec (x265/HEVC or AV1), quality, an optional maximum height (1080p, 720p or
-480p), audio (keep, or AAC stereo), and whether to skip videos already in that codec. For a folder,
-every video inside it counts, subfolders included; hidden items, links and items in the trash are
-left out, and so are videos in read-only folders.
+the shrink dialog: pick a preset, and change the minimum saving for this job if you like. For a
+folder, every video inside it counts, subfolders included; hidden items, links and items in the
+trash are left out, and so are videos in read-only folders.
 
-The worker shrinks one video at a time with ffmpeg, at the lowest CPU priority, and in software
-(x265 or SVT-AV1), so a two-hour 1080p movie takes a few hours on a 4-core CPU. For each video:
+A preset sets the codec (x265/HEVC or AV1), the quality (the encoder's CRF), the encoder speed, an
+optional maximum height, the audio (keep, or AAC stereo), and whether to skip videos already in
+that codec. Options → Potato lists them: the built-in ones can't change, but any preset can be
+duplicated, and your own can be edited and removed. Options also sets the default preset, the
+minimum saving, the processors the encoder may use and its priority (lowest by default, so the
+rest of the server goes first). A queued video keeps a copy of its preset, so later edits don't
+change it.
+
+The worker shrinks one video at a time with ffmpeg, in software (x265 or SVT-AV1): a two-hour
+1080p movie takes a few hours on a 4-core CPU, and much less on a big one. For each video:
 
 1. It copies the original to `/work` and encodes the copy there. The original stays where it is,
    and can still be played, until the end.
-2. It checks the result (a video track, same length) and keeps it only if it is at least 5%
-   smaller. HDR and Dolby Vision videos are skipped: their colors would not survive.
+2. It checks the result (a video track, same length) and keeps it only if it is smaller by at
+   least the minimum saving. HDR and Dolby Vision videos are skipped: their colors would not survive.
 3. If the original hasn't changed in the meantime, it copies the new file next to it under a
    temporary name, renames the original to `name.old` and the new file to the original's name, and
    puts `name.old` in the trash for the usual delay (Options → Delete after). Until then it can be

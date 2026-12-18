@@ -8,20 +8,60 @@ import os
 from dataclasses import dataclass
 
 import db
+import presets
+
+# The CPUs this container may use (all of the server's, unless Docker limits them).
+AVAILABLE_CPUS = sorted(os.sched_getaffinity(0))
+PRIORITIES = {"lowest": ("Lowest", 19), "low": ("Low", 10), "normal": ("Normal", 0)}
+
+
+def cpu_text(cpus) -> str:
+    """CPU numbers as Unraid writes them: 0-3,6."""
+    cpus, parts, i = sorted(set(cpus)), [], 0
+    while i < len(cpus):
+        j = i
+        while j + 1 < len(cpus) and cpus[j + 1] == cpus[j] + 1:
+            j += 1
+        parts.append(str(cpus[i]) if i == j else f"{cpus[i]}-{cpus[j]}")
+        i = j + 1
+    return ",".join(parts)
+
+
+def parse_cpus(raw: str) -> str:
+    """A CPU list like 0-3,6 in its tidy form ("" for all), or ValueError."""
+    text = str(raw).replace(" ", "")
+    if not text:
+        return ""
+    cpus = set()
+    for part in text.split(","):
+        first, dash, last = part.partition("-")
+        if not first.isdigit() or (dash and not last.isdigit()):
+            raise ValueError("Processors: use CPU numbers like 0-3 or 2,3,6,7, or leave it empty for all")
+        low, high = int(first), int(last) if dash else int(first)
+        if low > high:
+            raise ValueError(f"Processors: {part} goes backwards")
+        cpus.update(range(low, high + 1))
+    missing = cpus - set(AVAILABLE_CPUS)
+    if missing:
+        raise ValueError(f"Processors: this container can only use {cpu_text(AVAILABLE_CPUS)}, "
+                         f"not {cpu_text(missing)}")
+    return cpu_text(cpus)
 
 
 @dataclass(frozen=True)
 class Option:
     key: str
     env: str
-    kind: str          # "number" or "switch"
-    default: float | bool
+    kind: str          # "number", "switch", "choice", "cpus" or "preset"
+    default: float | bool | str
     label: str
     help: str
     unit: str = ""
     minimum: float = 0
     maximum: float = 0
     step: float = 1
+    choices: tuple = ()          # (value, label) pairs, for "choice"
+    section: str = "general"     # "general" or "potato": where the dialog shows it
 
 
 OPTIONS = [
@@ -35,6 +75,18 @@ OPTIONS = [
            "How long a sign-in lasts on each device.", "days", 1, 365, 1),
     Option("history_days", "POTATO_HISTORY_DAYS", "number", 30, "Keep history for",
            "How long the Log page and the lists of finished jobs keep their entries.", "days", 1, 365, 1),
+    Option("shrink_preset", "POTATO_SHRINK_PRESET", "preset", presets.DEFAULT_ID, "Default preset",
+           "Picked first in the potato dialog. The variable takes a preset's name.", section="potato"),
+    Option("shrink_min_saving", "POTATO_SHRINK_MIN_SAVING", "number", 5, "Minimum saving",
+           "Keep the original unless the new file is at least this much smaller. "
+           "The potato dialog can change it for one job.", "%", 0, 90, 1, section="potato"),
+    Option("shrink_cpus", "POTATO_SHRINK_CPUS", "cpus", "", "Processors",
+           "Which CPUs the encoder may use, numbered as in Unraid's CPU pinning: 0-3 or 2,3,6,7. "
+           f"Empty: all of them ({cpu_text(AVAILABLE_CPUS)}).", section="potato"),
+    Option("shrink_priority", "POTATO_SHRINK_PRIORITY", "choice", "lowest", "Priority",
+           "Lowest lets everything else on the server go first. Normal finishes sooner on a busy "
+           "server. Applies from the next video.",
+           choices=tuple((key, label) for key, (label, _) in PRIORITIES.items()), section="potato"),
 ]
 BY_KEY = {o.key: o for o in OPTIONS}
 TRUE, FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off", ""}
@@ -49,6 +101,19 @@ def parse(option: Option, raw) -> float | bool:
         if text in FALSE:
             return False
         raise ValueError(f"{option.label}: use on or off")
+    if option.kind == "choice":
+        text = str(raw).strip().lower()
+        if text in dict(option.choices):
+            return text
+        values = [v for v, _ in option.choices]
+        raise ValueError(f"{option.label}: use " + ", ".join(values[:-1]) + " or " + values[-1])
+    if option.kind == "cpus":
+        return parse_cpus(raw)
+    if option.kind == "preset":
+        found = presets.find(raw)
+        if found is None:
+            raise ValueError(f"{option.label}: there's no preset called {str(raw).strip()!r}")
+        return found["id"]
     try:
         value = float(str(raw).strip())
     except ValueError:
@@ -103,6 +168,43 @@ def get(key: str):
 def delete_delay() -> int:
     """Seconds a deleted item waits before the worker removes it."""
     return int(get("delete_delay_hours") * 3600)
+
+
+def to_text(option: Option, value) -> str:
+    """How a value is saved in the database."""
+    if value is True or value is False:
+        return "1" if value else "0"
+    return f"{value:g}" if isinstance(value, (int, float)) else str(value)
+
+
+def shown(option: Option, value) -> str:
+    """A value as the log shows it."""
+    if option.kind == "switch":
+        return "on" if value else "off"
+    if option.kind == "choice":
+        return dict(option.choices).get(value, value)
+    if option.kind == "cpus":
+        return value or "all"
+    if option.kind == "preset":
+        found = presets.find(value)
+        return found["name"] if found else value
+    return f"{value:g} {option.unit}"
+
+
+def shrink_cpus() -> set[int] | None:
+    """The CPUs the encoder may use, or None for all."""
+    text = get("shrink_cpus")
+    if not text:
+        return None
+    cpus = set()
+    for part in text.split(","):
+        first, _, last = part.partition("-")
+        cpus.update(range(int(first), int(last or first) + 1))
+    return cpus
+
+
+def shrink_nice() -> int:
+    return PRIORITIES[get("shrink_priority")][1]
 
 
 def problems() -> list[str]:

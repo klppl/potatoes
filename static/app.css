@@ -319,3 +319,19 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .tlist .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .acts .potato-btn:hover { color: #a16207; }
 #potato-show-queue { justify-self: center; font-size: .875rem; }
+
+/* Options: the Potato section and its presets */
+.opt-section { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; padding-top: 14px; border-top: 1px solid var(--border);
+  font-size: 1rem; }
+.opt-section .i { color: var(--kc, #a16207); }
+.numopt.wide { flex-wrap: wrap; row-gap: 8px; }
+.numopt.wide > span:first-child { flex: 1 1 220px; }
+.numopt.wide select { flex: 1 1 170px; max-width: 100%; font-size: 16px; }
+.num input.cpus { width: 130px; text-align: left; }
+.tlist.presets { max-height: none; overflow: visible; }
+.tlist.presets .t { flex: 1 1 180px; }
+.tlist.presets .ta { margin-left: auto; }
+@media (max-width: 600px) { .tlist.presets .ta { width: auto; padding-left: 0; } .tlist.presets .ta .btn { padding: 0 14px; } }
+.dlg .field .num input { width: 90px; }
+.dlg .field .num em { min-width: 0; }
+.dlg .field input[type=text] { width: 100%; min-width: 0; }

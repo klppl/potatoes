@@ -1,5 +1,4 @@
 import hmac
-import json
 import os
 import posixpath
 import secrets
@@ -13,6 +12,7 @@ from flask import Flask, flash, jsonify, redirect, render_template, request, sen
 
 import db
 import media
+import presets
 import settings
 
 app = Flask(__name__)
@@ -323,6 +323,7 @@ def index():
                                writable=can_write(directory), trash_count=len(marks),
                                read_only=read_only(), options=settings.current(), sizes_ready=sizes is not None,
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
+                               presets=presets_view(), cpu_count=len(settings.AVAILABLE_CPUS),
                                potato_active=any(s["status"] in db.SHRINK_ACTIVE for s in db.shrinks_view(0)))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")
@@ -726,24 +727,31 @@ def potato_preview():
     videos, blocked, problem = potato_selection()
     total = sum(size for _, size in videos)
     return jsonify(ok=True, count=len(videos), size=total, size_h=human_size(total), blocked=blocked,
-                   problem=problem, defaults=media.DEFAULTS)
+                   problem=problem, presets=presets_view(), preset=settings.get("shrink_preset"),
+                   min_saving=settings.get("shrink_min_saving"))
 
 
 @app.route("/potato", methods=["POST"])
 def potato_start():
-    """Queue the videos in the chosen items for shrinking with the dialog's options."""
+    """Queue the videos in the chosen items for shrinking with the dialog's preset and minimum saving."""
+    preset = presets.find(request.form.get("preset", ""))
+    if preset is None:
+        return jsonify(ok=False, error="That preset is gone: pick another one."), 400
     try:
-        opts = media.parse_options(request.form)
-    except ValueError as exc:
-        return jsonify(ok=False, error=str(exc)), 400
+        min_saving = float(request.form.get("min_saving", ""))
+    except ValueError:
+        return jsonify(ok=False, error="Minimum saving: not a number."), 400
+    if not 0 <= min_saving <= 90:
+        return jsonify(ok=False, error="Minimum saving: use 0 to 90 %."), 400
+    options = presets.job_options(preset, min_saving)
     videos, blocked, problem = potato_selection()
     if problem:
         return jsonify(ok=False, error=problem), 409
     if not videos:
         return jsonify(ok=False, error="There are no videos here that can be shrunk."
                        + (" Their folders are read-only." if blocked else "")), 400
-    added = db.add_shrinks(videos, json.dumps(opts))
-    note(f"potato: queued {added} video{'' if added == 1 else 's'} ({media.describe(opts)})"
+    added = db.add_shrinks(videos, options)
+    note(f"potato: queued {added} video{'' if added == 1 else 's'} ({presets.job_label(options)})"
          + (f"; {len(videos) - added} already queued" if added < len(videos) else ""))
     return jsonify(ok=True, count=added, already=len(videos) - added, blocked=blocked)
 
@@ -756,7 +764,7 @@ def potato_jobs():
         "src": r["src"], "status": r["status"], "stage": r["stage"] or "", "progress": r["progress"],
         "speed": r["speed"] or "", "src_size": r["src_size"], "new_size": r["new_size"] or 0,
         "src_size_h": human_size(r["src_size"]), "new_size_h": human_size(r["new_size"]) if r["new_size"] else "",
-        "options": media.describe(media.parse_options(json.loads(r["options"]))), "note": r["note"] or "",
+        "options": presets.job_label(r["options"]), "note": r["note"] or "",
         "started_at": r["started_at"] or 0, "finished_at": r["finished_at"] or 0,
     } for r in db.shrinks_view()]
     return jsonify(ok=True, now=int(time.time()), items=items, work_problem=media.work_ready())
@@ -780,6 +788,42 @@ def potato_cancel():
 def potato_clear():
     """Forget finished videos in the potato list."""
     return jsonify(ok=True, count=db.clear_shrinks())
+
+
+def presets_view() -> list[dict]:
+    """Every preset for the dialogs, with a short description."""
+    return [{**p, "summary": presets.describe(p)} for p in presets.all_presets()]
+
+
+@app.route("/presets", methods=["POST"])
+def save_preset():
+    """Add a preset (no id) or change one of your own (id)."""
+    preset_id = request.form.get("id") or None
+    try:
+        name = " ".join(request.form.get("name", "").split())
+        clash = next((p for p in presets.all_presets()
+                      if p["name"].casefold() == name.casefold() and p["id"] != preset_id), None)
+        if clash:
+            raise ValueError(f"There's already a preset called “{clash['name']}”.")
+        preset = presets.store(request.form, preset_id)
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    note(f"potato preset {'changed' if preset_id else 'added'}: {preset['name']} ({presets.describe(preset)})")
+    return jsonify(ok=True, id=preset["id"], presets=presets_view(), default=settings.get("shrink_preset"))
+
+
+@app.route("/presets/delete", methods=["POST"])
+def delete_preset():
+    """Remove one of your own presets. If it was the default, the default goes back to the first one."""
+    preset_id = request.form.get("id", "")
+    was_default = settings.get("shrink_preset") == preset_id
+    gone = presets.remove(preset_id)
+    if not gone:
+        return jsonify(ok=False, error="Built-in presets can't be removed."), 409
+    if was_default and settings.BY_KEY["shrink_preset"].env not in os.environ:
+        db.write_settings({"shrink_preset": presets.DEFAULT_ID})
+    note(f"potato preset removed: {gone['name']}")
+    return jsonify(ok=True, presets=presets_view(), default=settings.get("shrink_preset"))
 
 
 @app.route("/jobs")
@@ -819,15 +863,14 @@ def save_options():
             problems.append(str(exc))
             continue
         if value != entry["value"]:
-            values[option.key] = "1" if value is True else "0" if value is False else f"{value:g}"
+            values[option.key] = settings.to_text(option, value)
     if problems:
         return jsonify(ok=False, error=" ".join(problems)), 400
     if values:
         db.write_settings(values)
         for key, value in values.items():
             option = settings.BY_KEY[key]
-            shown = ("on" if value == "1" else "off") if option.kind == "switch" else f"{value} {option.unit}"
-            note(f"option changed: {option.label} → {shown}")
+            note(f"option changed: {option.label} → {settings.shown(option, settings.parse(option, value))}")
     return jsonify(ok=True, changed=len(values))
 
 

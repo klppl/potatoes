@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -r
 
 RUN pip install --no-cache-dir flask gunicorn
 
-COPY app.py db.py settings.py media.py worker.py run.py check_delete_isolation.py ./
+COPY app.py db.py settings.py media.py presets.py worker.py run.py check_delete_isolation.py ./
 COPY templates templates
 COPY static static
 
