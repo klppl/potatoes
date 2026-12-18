@@ -1,6 +1,7 @@
 import hmac
 import os
 import posixpath
+import re
 import secrets
 import shutil
 import subprocess
@@ -177,6 +178,27 @@ def can_write(directory: Path) -> bool:
         path = path.parent
 
 
+def mounts() -> set[str]:
+    """Every mount point in the container. Read once per page: asking about each folder is slow."""
+    with open("/proc/self/mountinfo", encoding="utf-8") as f:
+        # Spaces and such are written as octal, as in /data/My\040Movies.
+        return {re.sub(r"\\(\d{3})", lambda m: chr(int(m[1], 8)), line.split()[4]) for line in f}
+
+
+def on_read_only_mount(path: Path) -> bool:
+    return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+
+
+def can_remove(path: Path) -> bool:
+    """Whether an item can be deleted or moved away: its folder is writable, and a folder is
+    writable itself and not a mounted volume. index() works this out the same way for a list."""
+    if not can_write(path.parent):
+        return False
+    if path.is_symlink() or not path.is_dir():
+        return True
+    return os.access(path, os.W_OK) and str(path) not in mounts()
+
+
 def note(message: str) -> None:
     """A line for the container log and the Log page (run.py keeps a copy)."""
     print(message, flush=True)
@@ -310,11 +332,18 @@ def index():
         marks = db.active_marks()
         folder_mark = mark_for(rel_path, marks)
         sizes = folder_sizes(directory)  # None: being counted in the background
+        writable, mounted, locked = can_write(directory), mounts(), on_read_only_mount(directory)
+        read_mode = read_only()
         items = []
         for path in directory.iterdir():
             try:
                 st = path.stat()
                 is_dir = path.is_dir()
+                # What can_remove() says, plus whether potato could work here. A folder only has to
+                # be off a read-only mount: folders inside it may differ, and the dialog says so.
+                is_mount = is_dir and str(path) in mounted
+                removable = writable and (not is_dir or path.is_symlink() or (not is_mount and os.access(path, os.W_OK)))
+                shrinkable = writable if not is_dir else not read_mode and not (on_read_only_mount(path) if is_mount else locked)
             except OSError:
                 continue
             modified = datetime.fromtimestamp(st.st_mtime)
@@ -329,6 +358,9 @@ def index():
                 "purge_at": mark["next_try"] if mark else 0,
                 "mark_error": (mark["last_error"] or "") if mark else "",
                 "is_dir": is_dir,
+                "removable": removable,
+                "shrinkable": shrinkable,
+                "mounted": is_mount,
                 "kind": "folder" if is_dir else kind_of(path),
                 "size": (sizes or {}).get(rel, 0) if is_dir else st.st_size,
                 "size_h": (human_size(sizes[rel]) if sizes and rel in sizes else "") if is_dir else human_size(st.st_size),
@@ -339,7 +371,7 @@ def index():
         items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
-                               writable=can_write(directory), trash_count=len(marks),
+                               writable=writable, trash_count=len(marks),
                                read_only=read_only(), options=settings.current(), sizes_ready=sizes is not None,
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
                                presets=presets_view(), cpu_count=len(settings.AVAILABLE_CPUS),
@@ -412,7 +444,7 @@ def mkdir():
 def delete():
     """Mark one or more items (path, repeated) for deletion. Only worker.py removes them, after the delay."""
     paths = request.form.getlist("path")
-    back, marked, failed = "", [], 0
+    back, marked, failed, blocked = "", [], 0, 0
     if read_only():
         flash(READ_ONLY_MESSAGE, "error")
         return redirect(url_for("index", path=posixpath.dirname(paths[0]) if paths else ""))
@@ -421,6 +453,9 @@ def delete():
         try:
             parent, path = item_at(rel_in)
             back = folder_arg(parent)
+            if not can_remove(path):
+                blocked += 1
+                continue
             st = path.stat() if path.exists() else path.lstat()
             db.mark(relative(path), path.is_dir() and not path.is_symlink(), st.st_size, int(st.st_mtime), delay)
             note(f"marked for deletion in {delay_text()}: {relative(path)}")
@@ -431,6 +466,9 @@ def delete():
         what = f"“{marked[0]}”" if len(marked) == 1 else f"{len(marked)} items"
         flash(f"{what} will be deleted in {delay_text()}. Until then you can restore "
               f"{'it' if len(marked) == 1 else 'them'} from the trash.", "success")
+    if blocked:
+        flash("That item is read-only, so it can't be deleted." if len(paths) == 1
+              else f"{blocked} of the items are read-only, so they can't be deleted.", "error")
     if failed or not paths:
         flash("Could not delete that item." if len(paths) <= 1 else f"Could not delete {failed} of the items.", "error")
     return redirect(url_for("index", path=back))
@@ -682,8 +720,8 @@ def transfer():
             if kind == "move":
                 if parent == dest:
                     raise ValueError("it's already in that folder")
-                if not can_write(parent):
-                    raise ValueError("its folder is read-only, so it can't be moved")
+                if not can_remove(path):
+                    raise ValueError("it's read-only, so it can't be moved")
             items.append((rel, is_dir))
         except (ValueError, OSError) as exc:
             problems.append(f"“{posixpath.basename(rel_in)}”: {exc}")

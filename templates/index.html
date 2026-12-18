@@ -108,6 +108,7 @@
       <li class="row" data-name="{{ item.name }}" data-rel="{{ item.rel }}" data-dir="{{ 1 if item.is_dir else 0 }}"
           data-kind="{{ item.kind }}" data-size="{{ item.size }}" data-size-h="{{ item.size_h }}" data-mtime="{{ item.mtime }}"
           data-hidden="{{ 1 if item.hidden else 0 }}" data-deleted="{{ 1 if item.deleted else 0 }}" data-own-mark="{{ 1 if item.own_mark else 0 }}"
+          data-removable="{{ 1 if item.removable else 0 }}" data-shrinkable="{{ 1 if item.shrinkable else 0 }}" data-mounted="{{ 1 if item.mounted else 0 }}"
           data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"
           {% if not item.is_dir %}data-open-url="{{ url_for('download', path=item.rel, inline=1) }}" data-download-url="{{ url_for('download', path=item.rel) }}"{% endif %}>
         {% if item.is_dir %}
@@ -132,14 +133,14 @@
           <span class="btn icon wide" aria-hidden="true"></span>
           {% endif %}
           {% if not item.deleted and not read_only and (item.is_dir or item.kind == 'video') %}
-          <button class="btn icon wide potato-btn" type="button" data-action="potato" title="Potato: shrink videos" aria-label="Shrink {{ item.name }}"><svg class="i"><use href="#i-potato"/></svg></button>
+          <button class="btn icon wide potato-btn" type="button" data-action="potato" title="{{ 'Potato: shrink videos' if item.shrinkable else 'Read-only: can’t be shrunk' }}" aria-label="Shrink {{ item.name }}"{% if not item.shrinkable %} disabled{% endif %}><svg class="i"><use href="#i-potato"/></svg></button>
           {% else %}
           <span class="btn icon wide" aria-hidden="true"></span>
           {% endif %}
           {% if item.own_mark %}
           <button class="btn icon wide" type="button" data-action="restore" title="Restore" aria-label="Restore {{ item.name }}"><svg class="i"><use href="#i-restore"/></svg></button>
           {% elif not item.deleted %}
-          <button class="btn icon wide" type="button" data-action="delete" title="Delete" aria-label="Delete {{ item.name }}"><svg class="i"><use href="#i-trash"/></svg></button>
+          <button class="btn icon wide" type="button" data-action="delete" title="{{ 'Delete' if item.removable else 'A mounted folder can’t be deleted' if item.mounted else 'Read-only: can’t be deleted' }}" aria-label="Delete {{ item.name }}"{% if not item.removable %} disabled{% endif %}><svg class="i"><use href="#i-trash"/></svg></button>
           {% else %}
           <span class="btn icon wide" aria-hidden="true"></span>
           {% endif %}
@@ -488,9 +489,16 @@
       $('#sheet-copy').hidden = deleted || READ_ONLY; $('#sheet-move').hidden = deleted || READ_ONLY;
       $('#sheet-potato').hidden = deleted || READ_ONLY || !(dir || row.dataset.kind === 'video');
       $('#sheet-restore').hidden = !own;
+      const removable = row.dataset.removable === '1', shrinkable = row.dataset.shrinkable === '1';
+      $('#sheet-delete').disabled = $('#sheet-move').disabled = !removable;
+      $('#sheet-potato').disabled = !shrinkable;
+      let why = '';
+      if (deleted) why = purgeText(row) + (own ? '' : '. Restore that folder to get it back.');
+      else if (!READ_ONLY && row.dataset.mounted === '1') why = 'A mounted folder can’t be moved or deleted.' + (shrinkable ? '' : ' It’s read-only, so its videos can’t be shrunk.');
+      else if (!READ_ONLY && !removable) why = 'Read-only: this can’t be moved' + (shrinkable || $('#sheet-potato').hidden ? ' or deleted.' : ', shrunk or deleted.');
       const note = $('#sheet-note');
-      note.hidden = !deleted;
-      note.textContent = deleted ? purgeText(row) + (own ? '' : '. Restore that folder to get it back.') : '';
+      note.hidden = !why;
+      note.textContent = why;
       showSpecs(row);
       sheet.showModal(); sheet.focus();
     };
@@ -608,7 +616,10 @@
     function updateSel() {
       const n = selected.size;
       $('#sel-count').textContent = n ? `${n} selected` : 'Tap items to select';
-      ['#sel-copy', '#sel-move', '#sel-potato', '#sel-delete'].forEach((id) => { $(id).disabled = !n; });
+      const picked = [...selected];
+      $('#sel-copy').disabled = !n;
+      $('#sel-potato').disabled = !picked.some((r) => r.dataset.shrinkable === '1');
+      $('#sel-move').disabled = $('#sel-delete').disabled = !n || picked.some((r) => r.dataset.removable !== '1');
       const vis = rows.filter((r) => !r.hidden && selectable(r));
       $('#sel-all').hidden = !vis.length;
       $('#sel-all').textContent = vis.length && vis.every((r) => selected.has(r)) ? 'Select none' : 'Select all';
