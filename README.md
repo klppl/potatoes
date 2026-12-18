@@ -64,10 +64,12 @@ Delete now and Delete all now. Delete now only makes the item due; the worker st
 deleting, with the same checks, within a few seconds.
 Filters also has a switch for hidden files (names starting with a dot).
 
-Sorting by Largest also counts each folder's size (everything inside it, leaving out items in
-the trash). That reads the whole folder tree, which takes a few seconds on a big library and can
-wake sleeping disks, so it only happens when you pick Largest. Counts are kept for 10 minutes,
-or until potato deletes, restores, copies or moves something.
+Folder sizes are counted in the background as soon as a folder is opened (everything inside
+each subfolder, leaving out items in the trash), one folder at a time, newest first. Sorting by
+Largest becomes available when the count is in; if it was your last sort, the page switches to
+it then. Counts are kept for 10 minutes, or until potato deletes, restores, copies or moves
+something, so going back or deeper is instant. A first count reads the whole folder tree: a few
+seconds on a big library, and it can wake sleeping disks.
 
 ## Copy and move
 

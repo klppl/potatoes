@@ -288,6 +288,7 @@ def index():
 
         marks = db.active_marks()
         folder_mark = mark_for(rel_path, marks)
+        sizes = folder_sizes(directory)  # None: being counted in the background
         items = []
         for path in directory.iterdir():
             try:
@@ -308,8 +309,8 @@ def index():
                 "mark_error": (mark["last_error"] or "") if mark else "",
                 "is_dir": is_dir,
                 "kind": "folder" if is_dir else kind_of(path),
-                "size": 0 if is_dir else st.st_size,
-                "size_h": "" if is_dir else human_size(st.st_size),
+                "size": (sizes or {}).get(rel, 0) if is_dir else st.st_size,
+                "size_h": (human_size(sizes[rel]) if sizes and rel in sizes else "") if is_dir else human_size(st.st_size),
                 "mtime": int(st.st_mtime),
                 "mtime_iso": modified.isoformat(timespec="minutes"),
                 "mtime_text": modified.strftime("%b %d, %Y %H:%M"),
@@ -318,7 +319,7 @@ def index():
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
                                writable=can_write(directory), trash_count=len(marks),
-                               read_only=read_only(), options=settings.current(),
+                               read_only=read_only(), options=settings.current(), sizes_ready=sizes is not None,
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")
@@ -499,64 +500,117 @@ def folders():
     return jsonify(ok=True, path=rel, crumbs=crumbs, folders=subfolders, writable=can_write(directory))
 
 
-# Folder sizes, counted only when asked for (sorting by size): it reads every file's details, which
-# takes seconds on a big library and can wake sleeping disks. Kept for SIZE_TTL seconds, or until a
-# delete, copy or move changes the data (db.data_version).
+# Folder sizes. Opening a folder queues a count of its subfolders on a background thread; the page
+# asks /sizes until it's ready, then offers sorting by Largest. One count at a time, newest folder
+# first. Every folder a count walks through is remembered, so going deeper is instant. A size is
+# kept for SIZE_TTL seconds, or until a delete, restore, copy or move changes db.data_version.
 SIZE_TTL = 600
-size_cache: dict[str, tuple[float, tuple, int]] = {}
-size_lock = threading.Lock()  # one count at a time; a second request for the same folder waits and reuses it
+size_cache: dict[str, tuple[float, tuple, int]] = {}  # folder rel -> (counted at, data version, bytes)
+size_queue: list[str] = []                             # folders to count, newest last
+size_cond = threading.Condition()
+size_thread: threading.Thread | None = None
 
 
-def folder_size(path: Path, marks: dict) -> int:
-    """Bytes in a folder and everything below it, leaving out items marked for deletion. Links are not followed."""
+def subfolders(directory: Path) -> list[Path]:
+    """Real folders inside directory (links to folders are left out: their size isn't theirs)."""
+    found = []
+    try:
+        for path in directory.iterdir():
+            try:
+                if not path.is_symlink() and path.is_dir():
+                    found.append(path)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return found
+
+
+def cached_size(rel: str, version: tuple, now: float) -> int | None:
+    entry = size_cache.get(rel)
+    return entry[2] if entry and entry[1] == version and now - entry[0] < SIZE_TTL else None
+
+
+def count_tree(path: Path, marks: dict, version: tuple, now: float) -> int:
+    """Bytes in a folder and everything below it, leaving out items marked for deletion.
+    Links are not followed. Remembers the size of every folder on the way."""
+    rel = relative(path)
+    known = cached_size(rel, version, now)
+    if known is not None:
+        return known
     total = 0
     try:
         with os.scandir(path) as entries:
             for entry in entries:
                 try:
-                    if marks and relative(Path(entry.path)) in marks:
+                    child = Path(entry.path)
+                    if marks and relative(child) in marks:
                         continue
                     if entry.is_dir(follow_symlinks=False):
-                        total += folder_size(Path(entry.path), marks)
+                        total += count_tree(child, marks, version, now)
                     else:
                         total += entry.stat(follow_symlinks=False).st_size
                 except OSError:
                     continue
     except OSError:
         pass
+    size_cache[rel] = (now, version, total)
     return total
+
+
+def size_counter() -> None:
+    while True:
+        with size_cond:
+            while not size_queue:
+                size_cond.wait()
+            rel = size_queue.pop()  # the folder opened most recently
+        try:
+            directory = safe_path(rel)
+            version, marks, now = db.data_version(), db.active_marks(), time.time()
+            if len(size_cache) > 50000:
+                size_cache.clear()
+            for path in subfolders(directory):
+                count_tree(path, marks, version, now)
+        except Exception as exc:  # keep counting other folders
+            note(f"could not count folder sizes in {rel or 'Home'}: {exc!r}")
+
+
+def folder_sizes(directory: Path) -> dict[str, int] | None:
+    """Sizes of the folders in directory if they're all counted; otherwise queue a count and return None."""
+    global size_thread
+    version, now = db.data_version(), time.time()
+    sizes = {}
+    for path in subfolders(directory):
+        rel = relative(path)
+        known = cached_size(rel, version, now)
+        if known is None:
+            break
+        sizes[rel] = known
+    else:
+        return sizes
+    with size_cond:
+        rel = folder_arg(directory)
+        if rel in size_queue:
+            size_queue.remove(rel)
+        size_queue.append(rel)
+        if size_thread is None:
+            size_thread = threading.Thread(target=size_counter, daemon=True)
+            size_thread.start()
+        size_cond.notify()
+    return None
 
 
 @app.route("/sizes")
 def sizes():
-    """Sizes of the folders in a folder, keyed by relative path, for sorting by size."""
+    """Sizes of the folders in a folder, keyed by relative path, once they're counted."""
     try:
         directory = safe_path(request.args.get("path", ""))
         if not directory.is_dir():
             raise ValueError("Not a folder")
     except (ValueError, OSError):
         return jsonify(ok=False, error="That folder doesn't exist."), 400
-    marks = db.active_marks()
-    version = db.data_version()
-    result = {}
-    with size_lock:
-        now = time.time()
-        for path in directory.iterdir():
-            try:
-                if path.is_symlink() or not path.is_dir():
-                    continue
-            except OSError:
-                continue
-            rel = relative(path)
-            cached = size_cache.get(rel)
-            if cached and now - cached[0] < SIZE_TTL and cached[1] == version:
-                result[rel] = cached[2]
-            else:
-                result[rel] = folder_size(path, marks)
-                size_cache[rel] = (now, version, result[rel])
-        if len(size_cache) > 5000:
-            size_cache.clear()
-    return jsonify(ok=True, sizes=result)
+    result = folder_sizes(directory)
+    return jsonify(ok=True, ready=result is not None, sizes=result or {})
 
 
 @app.route("/transfer", methods=["POST"])

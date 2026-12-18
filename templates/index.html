@@ -119,10 +119,10 @@
           <span class="name-wrap">
             <span class="name">{{ item.name }}</span>
             {% if item.deleted %}<span class="badge del"></span>{% endif %}
-            <span class="meta"><span class="m-size">{{ 'Folder' if item.is_dir else item.size_h }}</span> · <time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
+            <span class="meta"><span class="m-size">{{ (('Folder · ' ~ item.size_h) if item.size_h else 'Folder') if item.is_dir else item.size_h }}</span> · <time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
           </span>
         {% if item.is_dir %}</a>{% else %}</button>{% endif %}
-        <span class="cols size">{{ '—' if item.is_dir else item.size_h }}</span>
+        <span class="cols size">{{ (item.size_h or '—') if item.is_dir else item.size_h }}</span>
         <span class="cols"><time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
         <span class="acts">
           {% if not item.is_dir %}
@@ -422,7 +422,7 @@
       } catch {}
       applyFilter();
     }));
-    const applySort = () => {
+    const applySort = (save = true) => {
       const key = sort.value;
       const cmpName = (a, b) => a.dataset.name.localeCompare(b.dataset.name, undefined, { numeric: true, sensitivity: 'base' });
       const by = {
@@ -432,42 +432,46 @@
         kind: (a, b) => a.dataset.kind.localeCompare(b.dataset.kind) || cmpName(a, b),
       }[key];
       rows.sort((a, b) => (b.dataset.dir - a.dataset.dir) || by(a, b)).forEach((r) => list.append(r));
-      try { localStorage.setItem('potato.sort', key); } catch {}
-      if (key === 'size') loadSizes();
+      if (save) try { localStorage.setItem('potato.sort', key); } catch {}
     };
-    // Folder sizes: counted on the server only when sorting by size (it reads the whole tree).
-    let sizesState = 'none';
-    const showFolderSize = (row, text) => {
-      row.querySelector('.m-size').textContent = text ? 'Folder · ' + text : 'Folder';
-      row.querySelector('.cols.size').textContent = text || '—';
+    // Folder sizes are counted on the server in the background as soon as the page is asked for.
+    // Until they're in, Largest can't be picked; a remembered Largest sort waits for them.
+    const sizeOpt = sort.querySelector('option[value=size]');
+    let wanted = 'name';
+    try { wanted = localStorage.getItem('potato.sort') || 'name'; } catch {}
+    const sizesIn = (sizes) => {
+      rows.filter((r) => r.dataset.dir === '1').forEach((r) => {
+        const n = sizes[r.dataset.rel];
+        if (n === undefined) return;  // a link to a folder: not counted
+        r.dataset.size = n; r.dataset.sizeH = humanSize(n);
+        r.querySelector('.m-size').textContent = 'Folder · ' + r.dataset.sizeH;
+        r.querySelector('.cols.size').textContent = r.dataset.sizeH;
+      });
+      sizeOpt.disabled = false; sizeOpt.textContent = 'Largest';
+      if (wanted === 'size' && sort.value !== 'size') { sort.value = 'size'; applySort(false); }
     };
-    const loadSizes = async () => {
-      const dirs = rows.filter((r) => r.dataset.dir === '1');
-      if (sizesState !== 'none' || !dirs.length) return;
-      sizesState = 'loading';
-      dirs.forEach((r) => showFolderSize(r, 'Counting…'));
+    let sizeTries = 0;
+    const pollSizes = async () => {
       try {
         const res = await fetch({{ url_for('sizes') | tojson }} + '?path=' + encodeURIComponent(CURRENT), { headers: XHR });
-        if (res.status === 401) { location.reload(); return; }
+        if (res.status === 401) return;
         const data = await res.json();
-        if (!data.ok) throw new Error();
-        dirs.forEach((r) => {
-          const n = data.sizes[r.dataset.rel];
-          if (n === undefined) { showFolderSize(r, ''); return; }  // a link to a folder: not counted
-          r.dataset.size = n; r.dataset.sizeH = humanSize(n); showFolderSize(r, r.dataset.sizeH);
-        });
-        sizesState = 'done';
-        if (sort.value === 'size') applySort();
-      } catch {
-        dirs.forEach((r) => showFolderSize(r, ''));
-        sizesState = 'none';
-        toast('Couldn’t count the folder sizes.', 'error');
-      }
+        if (data.ok && data.ready) { sizesIn(data.sizes); return; }
+      } catch {}
+      sizeTries++;
+      setTimeout(pollSizes, sizeTries < 10 ? 1000 : 3000);
     };
-    try { sort.value = localStorage.getItem('potato.sort') || 'name'; } catch {}
-    applySort();
+    if ({{ sizes_ready | tojson }} || !rows.some((r) => r.dataset.dir === '1')) {
+      sizeOpt.disabled = false;
+    } else {
+      sizeOpt.disabled = true; sizeOpt.textContent = 'Largest (counting…)';
+      setTimeout(pollSizes, 700);
+    }
+    sort.value = sizeOpt.disabled && wanted === 'size' ? 'name' : wanted;
+    if (!sort.value) sort.value = 'name';
+    applySort(false);
     applyFilter();
-    sort.addEventListener('change', applySort);
+    sort.addEventListener('change', () => { wanted = sort.value; applySort(); });
     search.addEventListener('input', applyFilter);
 
     // Select mode: tap rows to pick them, then copy, move or delete them together.
