@@ -245,6 +245,7 @@ published name.
 - `media.py` builds the ffmpeg commands, `presets.py` holds the presets, `hardware.py` finds
   graphics chips, `settings.py` holds the options, and `db.py` holds the SQLite database.
 - `dev/run-dev.sh` runs a test copy, `potato-dev`, on port 8384 with no password
-  (`POTATO_DEV=1`, which must never be set on a real install). Its paths are for the
-  maintainer's Unraid server: change them for yours. `dev/mock-media.sh` fills a test folder with
-  tiny real videos, pictures and subtitles (`reset` starts it over).
+  (`POTATO_DEV=1`, which must never be set on a real install). `dev/mock-media.sh` fills a test
+  folder with tiny real videos, pictures and subtitles (`reset` starts it over). Both read your
+  folders from `dev/dev.env`: copy `dev/dev.env.example` to `dev/dev.env` and set them there.
+  git ignores `dev.env`, so your paths stay on your machine.

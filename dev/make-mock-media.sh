@@ -1,10 +1,10 @@
 #!/bin/sh
-# Fills MockMedia with small but real media files for testing potato-dev.
-# Runs inside a throwaway Alpine container (see mock-media.sh), with MockMedia's parent at /w.
-#   make-mock-media.sh        create MockMedia; refuses if it already has files
-#   make-mock-media.sh reset  delete MockMedia and create it again
+# Fills the test folder with small but real media files for testing potato-dev.
+# Runs inside a throwaway Alpine container (see mock-media.sh), with the folder's parent at /w.
+#   make-mock-media.sh        create the folder; refuses if it already has files
+#   make-mock-media.sh reset  delete the folder and create it again
 set -e
-M=/w/MockMedia
+M="/w/${MOCK:-MockMedia}"
 if [ "$1" = "reset" ]; then
   rm -rf "$M"
 elif [ -d "$M" ] && [ -n "$(ls -A "$M")" ]; then
