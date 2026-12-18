@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 import db
+import hardware
 import media
 import presets
 import settings
@@ -531,15 +532,25 @@ def run_shrink(job) -> None:
         if problem:
             raise ValueError(problem)
         before = src.stat()
-        free = shutil.disk_usage(media.WORK).free
-        if free < before.st_size * 2 + 2**30:
-            raise ValueError(f"not enough room in the work folder ({human(free)} free, it needs about {human(before.st_size * 2)})")
+        need = before.st_size * 2 + 2**30
+        with RUNNING_LOCK:   # room the other videos being shrunk at the same time will still use
+            others = sum(size for sid, size in RUNNING.items() if sid != shrink_id)
+            free = shutil.disk_usage(media.WORK).free - others
+            if free < need:
+                raise ValueError(f"not enough room in the work folder ({human(max(free, 0))} free"
+                                 + (" after the other videos being shrunk" if others else "")
+                                 + f", it needs about {human(before.st_size * 2)})")
+            RUNNING[shrink_id] = need
         with db.connect() as conn:
             conn.execute("UPDATE shrinks SET src_size = ?, started_at = ? WHERE id = ?",
                          (before.st_size, int(time.time()), shrink_id))
         cpus = settings.shrink_cpus()
+        hw = None
+        if settings.get("shrink_hardware") == "auto":
+            hw = (hardware.load() or {}).get(opts["codec"])
         log(f"shrinking {src_rel} ({human(before.st_size)}) with {opts['name']}: {presets.describe(opts)}; "
-            f"at least {min_saving:g}% smaller; CPUs {settings.cpu_text(cpus) if cpus else 'all'}, "
+            f"at least {min_saving:g}% smaller; on {hw['name'] + ' (' + hw['encoder'] + ')' if hw else 'the CPU'}; "
+            f"CPUs {settings.cpu_text(cpus) if cpus else 'all'}, "
             f"priority {settings.PRIORITIES[settings.get('shrink_priority')][0].lower()}")
 
         jobdir.mkdir(exist_ok=True)
@@ -557,7 +568,17 @@ def run_shrink(job) -> None:
         out_name = media.output_name(src.name)
         work_out = jobdir / ("new" + os.path.splitext(out_name)[1])
         progress.update("encoding", 0, force=True)
-        encode(media.command(info, work_src, work_out, opts), media.duration(info), progress)
+        try:
+            encode(media.command(info, work_src, work_out, opts, hw), media.duration(info), progress)
+        except ValueError as exc:
+            if not hw:
+                raise
+            # The graphics chip couldn't do this one (an unusual format, say): do it on the CPU.
+            log(f"{hw['name']} couldn't shrink {src_rel} ({exc}); doing it on the CPU instead")
+            hw = None
+            work_out.unlink(missing_ok=True)
+            progress.update("encoding", 0, force=True)
+            encode(media.command(info, work_src, work_out, opts), media.duration(info), progress)
         progress.update("checking", 0, force=True)
         media.check_output(info, media.probe(work_out))
         new_size = work_out.stat().st_size
@@ -597,7 +618,8 @@ def run_shrink(job) -> None:
         os.rename(temp, final)
         temp = None
         saved = percent_saved(before.st_size, new_size)
-        note = f"Saved {saved}: {human(before.st_size)} → {human(new_size)}. The original is in the trash as “{old.name}”."
+        note = (f"Saved {saved}: {human(before.st_size)} → {human(new_size)}"
+                + (f", on {hw['name']}" if hw else "") + f". The original is in the trash as “{old.name}”.")
         with db.connect() as conn:
             db.mark(rel_of(old), False, before.st_size, int(before.st_mtime), settings.delete_delay(), conn)
             finish_shrink(conn, shrink_id, "done", note, new_size=new_size)
@@ -623,6 +645,8 @@ def run_shrink(job) -> None:
             remove_partial(temp)
         if jobdir.exists():
             shutil.rmtree(jobdir, ignore_errors=True)
+        with RUNNING_LOCK:
+            RUNNING.pop(shrink_id, None)
 
 
 def recover_shrinks() -> None:
@@ -670,15 +694,41 @@ def claim_shrink():
     return None
 
 
+# Videos being shrunk now: shrink id → bytes they may still need in the work folder.
+RUNNING: dict[int, int] = {}
+RUNNING_LOCK = threading.Lock()
+STARTED: set[int] = set()   # every video with a thread, including ones that haven't reserved room yet
+
+
+def shrink_one(job) -> None:
+    try:
+        run_shrink(job)
+    except Exception as exc:  # keep going with the next video
+        log(f"error in potato: {exc!r}")
+    finally:
+        with RUNNING_LOCK:
+            RUNNING.pop(job["id"], None)
+        STARTED.discard(job["id"])
+
+
+
 def shrink_loop() -> None:
+    """Start videos one after another, up to "Videos at a time" at once."""
+    found = hardware.detect_and_save()
+    log("graphics chip: " + hardware.describe(found))
     while True:
         try:
-            job = None if settings.get("read_only") else claim_shrink()
+            if settings.get("read_only") or len(STARTED) >= int(settings.get("shrink_jobs")):
+                time.sleep(2)
+                continue
+            job = claim_shrink()
             if job is None:
                 time.sleep(2)
                 continue
-            run_shrink(job)
-        except Exception as exc:  # keep going with the next video
+            STARTED.add(job["id"])
+            threading.Thread(target=shrink_one, args=(job,), daemon=True).start()
+            time.sleep(1)
+        except Exception as exc:
             log(f"error in potato: {exc!r}")
             time.sleep(5)
 

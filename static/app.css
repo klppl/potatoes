@@ -340,3 +340,4 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .foot.savings { margin: 24px 0 4px; color: var(--text); font-weight: 500; text-wrap: balance; }
 .foot.savings .i { width: 18px; height: 18px; color: #a16207; display: inline-block; vertical-align: -4px; margin-right: 6px; }
 .foot.savings + .foot { margin-top: 0; }
+.dlg .opt .note.hw { font-size: .8125rem; margin: 0 0 4px; }

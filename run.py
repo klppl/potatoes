@@ -4,10 +4,12 @@ Everything both print goes to the container log as usual and is also kept in the
 database (db.py), so the Log page can show it. If either process exits, the other
 is stopped and the container exits, so Docker's restart policy brings both back.
 """
+import glob
 import os
 import queue
 import re
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -142,7 +144,10 @@ def become_user() -> None:
     if os.path.ismount(work) and (os.stat(work).st_uid, os.stat(work).st_gid) != (uid, gid):
         os.chown(work, uid, gid)
         say(f"gave the work folder {work} to {uid}:{gid}")
-    os.setgroups([])
+    # Keep access to graphics devices passed to the container (hardware encoding): join their groups.
+    devices = glob.glob("/dev/dri/*") + glob.glob("/dev/nvidia*")
+    extra = sorted({os.stat(d).st_gid for d in devices if stat.S_ISCHR(os.stat(d).st_mode)} - {gid, 0})
+    os.setgroups(extra)
     os.setgid(gid)
     os.setuid(uid)
 

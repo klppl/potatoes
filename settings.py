@@ -80,6 +80,14 @@ OPTIONS = [
     Option("shrink_min_saving", "POTATO_SHRINK_MIN_SAVING", "number", 5, "Minimum saving",
            "Keep the original unless the new file is at least this much smaller. "
            "The potato dialog can change it for one job.", "%", 0, 90, 1, section="potato"),
+    Option("shrink_hardware", "POTATO_SHRINK_HARDWARE", "choice", "auto", "Hardware encoding",
+           "Automatic uses a graphics chip when potato finds one: many times faster, with files a "
+           "little bigger at the same quality. Off always uses the CPU.",
+           choices=(("auto", "Automatic"), ("off", "Off")), section="potato"),
+    Option("shrink_jobs", "POTATO_SHRINK_JOBS", "number", 1, "Videos at a time",
+           "How many videos potato shrinks at once. More can finish sooner on a server with many "
+           "cores or a graphics chip; each one needs its own room in the work folder.", "", 1, 8, 1,
+           section="potato"),
     Option("shrink_cpus", "POTATO_SHRINK_CPUS", "cpus", "", "Processors",
            "Which CPUs the encoder may use, numbered as in Unraid's CPU pinning: 0-3 or 2,3,6,7. "
            f"Empty: all of them ({cpu_text(AVAILABLE_CPUS)}).", section="potato"),
@@ -188,7 +196,7 @@ def shown(option: Option, value) -> str:
     if option.kind == "preset":
         found = presets.find(value)
         return found["name"] if found else value
-    return f"{value:g} {option.unit}"
+    return f"{value:g} {option.unit}".strip()
 
 
 def shrink_cpus() -> set[int] | None:

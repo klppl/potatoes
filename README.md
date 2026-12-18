@@ -51,6 +51,8 @@ dialog applies, or else the default.
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
 | Potato default preset: picked first in the potato dialog | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
 | Potato minimum saving: keep the original unless the new file is at least this much smaller (the dialog can change it for one job) | `POTATO_SHRINK_MIN_SAVING` | `5` % |
+| Potato hardware encoding: `auto` uses a graphics chip when one is found (see below), `off` always uses the CPU | `POTATO_SHRINK_HARDWARE` | `auto` |
+| Potato videos at a time: how many videos are shrunk at once (1 to 8) | `POTATO_SHRINK_JOBS` | `1` |
 | Potato processors: the CPUs the encoder may use, numbered as in Unraid's CPU pinning (`0-3`, `2,3,6,7`) | `POTATO_SHRINK_CPUS` | all |
 | Potato priority: `lowest`, `low` or `normal` | `POTATO_SHRINK_PRIORITY` | `lowest` |
 
@@ -116,8 +118,9 @@ minimum saving, the processors the encoder may use and its priority (lowest by d
 rest of the server goes first). A queued video keeps a copy of its preset, so later edits don't
 change it.
 
-The worker shrinks one video at a time with ffmpeg, in software (x265 or SVT-AV1): a two-hour
-1080p movie takes a few hours on a 4-core CPU, and much less on a big one. For each video:
+The worker shrinks one video at a time (or more: Options → Videos at a time) with ffmpeg. On the
+CPU (x265 or SVT-AV1) a two-hour 1080p movie takes a few hours on a 4-core CPU, and much less on a
+big one; on a graphics chip (see below) it takes minutes. For each video:
 
 1. It copies the original to `/work` and encodes the copy there. The original stays where it is,
    and can still be played, until the end.
@@ -139,6 +142,26 @@ lower it.
 A card shows the progress; Details opens the queue, with Cancel for each video and for all, and
 the recent results. A restart starts the current video over; anything left in `/work` is removed
 at start. In read-only mode the worker finishes the current encode but waits to swap the files.
+
+## Hardware encoding
+
+A graphics chip can shrink videos many times faster than the CPU, with files a little bigger at
+the same quality. Potato finds one on its own: at start it tries a tiny test video on every
+graphics device the container can see, and Options → Hardware encoding says what it found and
+which codecs it can do (older chips do x265 but not AV1; those still use the CPU for AV1). If the
+chip can't handle a particular video, potato shrinks that one on the CPU instead. Set Hardware
+encoding to Off to always use the CPU.
+
+The container only sees a graphics chip if you give it one. On Unraid, edit the container:
+
+- **Intel or AMD** (including the graphics built into most Intel CPUs): Add another Path, Port,
+  Variable, Label or Device → Config Type **Device**, value `/dev/dri`.
+- **NVIDIA**: install the Nvidia Driver plugin first. Then add `--runtime=nvidia` to Extra
+  Parameters and a Variable `NVIDIA_VISIBLE_DEVICES` set to `all` (or the card's GPU ID that
+  the plugin shows).
+
+With `docker run`, that is `--device /dev/dri`, or `--runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all`.
+Potato joins the devices' group itself, so nothing else is needed.
 
 ## Dev copy
 

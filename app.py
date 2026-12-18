@@ -11,6 +11,7 @@ from pathlib import Path
 from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 
 import db
+import hardware
 import media
 import presets
 import settings
@@ -341,6 +342,7 @@ def index():
                                read_only=read_only(), options=settings.current(), sizes_ready=sizes is not None,
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
                                presets=presets_view(), cpu_count=len(settings.AVAILABLE_CPUS),
+                               hw_status=hardware.describe(hardware.load()),
                                potato_active=any(s["status"] in db.SHRINK_ACTIVE for s in db.shrinks_view(0)))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")

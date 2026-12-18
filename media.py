@@ -77,14 +77,16 @@ def skip_reason(info: dict, opts: dict) -> str | None:
     return None
 
 
-def command(info: dict, src: Path, out: Path, opts: dict) -> list[str]:
+def command(info: dict, src: Path, out: Path, opts: dict, hw: dict | None = None) -> list[str]:
     """The ffmpeg command that shrinks src into out with a preset (see presets.py), reporting
-    progress on stdout."""
+    progress on stdout. hw: a graphics chip's encoder found by hardware.py, or None for the CPU."""
     mp4 = out.suffix.lower() in MP4_EXTS
     video = main_video(info)
     crf = str(opts["crf"])
-    cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
-           "-map", f"0:{video['index']}", "-map", "0:a?"]
+    cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
+    if hw and hw["api"] == "vaapi":
+        cmd += ["-vaapi_device", hw["device"]]
+    cmd += ["-i", str(src), "-map", f"0:{video['index']}", "-map", "0:a?"]
     streams = info.get("streams", [])
     # Subtitles: MP4 only takes text ones (as mov_text); MKV takes everything but mov_text (as SRT).
     subs = []
@@ -101,15 +103,27 @@ def command(info: dict, src: Path, out: Path, opts: dict) -> list[str]:
         cmd += ["-map", f"0:{index}"]
     if not mp4:
         cmd += ["-map", "0:t?"]
+    filters = []
     if opts["height"] and int(video.get("height") or 0) > opts["height"]:
-        cmd += ["-vf", f"scale=-2:{opts['height']}"]
-    if opts["codec"] == "x265":
+        filters.append(f"scale=-2:{opts['height']}")
+    if hw and hw["api"] == "vaapi":
+        filters += [f"format={hw['pix']}", "hwupload"]   # decoded on the CPU, encoded on the chip
+    if filters:
+        cmd += ["-vf", ",".join(filters)]
+    if hw and hw["api"] == "vaapi":
+        # Same quality number as the CPU encoders; AV1's scale on the chip is 0-255 instead of 0-63.
+        qp = min(opts["crf"] * 4, 255) if opts["codec"] == "av1" else opts["crf"]
+        cmd += ["-c:v", hw["encoder"], "-rc_mode", "CQP", "-qp", str(qp)]
+    elif hw and hw["api"] == "nvenc":
+        cmd += ["-c:v", hw["encoder"], "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", crf, "-b:v", "0",
+                "-pix_fmt", hw["pix"]]
+    elif opts["codec"] == "x265":
         cmd += ["-c:v", "libx265", "-preset", opts["speed"], "-crf", crf, "-pix_fmt", "yuv420p10le",
                 "-x265-params", "log-level=error"]
-        if mp4:
-            cmd += ["-tag:v", "hvc1"]
     else:
         cmd += ["-c:v", "libsvtav1", "-preset", opts["speed"], "-crf", crf, "-pix_fmt", "yuv420p10le"]
+    if opts["codec"] == "x265" and mp4:
+        cmd += ["-tag:v", "hvc1"]
     audio = [s for s in streams if s.get("codec_type") == "audio"]
     for i, s in enumerate(audio):
         if opts["audio"] == "aac":

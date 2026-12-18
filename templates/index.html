@@ -250,7 +250,7 @@
       <p class="note" id="potato-summary"></p>
       <label class="numopt"><span><b>Minimum saving</b><small>Keep the original unless the new file is at least this much smaller</small></span>
         <span class="num"><input type="number" name="min_saving" min="0" max="90" step="1" inputmode="decimal" required><em>%</em></span></label>
-      <p class="note">One video at a time, in the work folder. Each original stays in place until its smaller version is ready, then goes to the trash as “name.old” for {{ delay_text }}. HDR videos are skipped. Presets, processors and priority are in Options.</p>
+      <p class="note">In the work folder, {{ 'one video at a time' if options | selectattr('option.key', 'equalto', 'shrink_jobs') | map(attribute='value') | first == 1 else 'several videos at a time' }}. Each original stays in place until its smaller version is ready, then goes to the trash as “name.old” for {{ delay_text }}. HDR videos are skipped. Presets, processors and priority are in Options.</p>
       <p class="note err" id="potato-error" hidden></p>
       <div class="row2">
         <button class="btn" type="button" data-close>Cancel</button>
@@ -297,6 +297,7 @@
           <span class="num"><input type="number" name="{{ o.key }}" value="{{ '%g' % entry.value }}" min="{{ '%g' % o.minimum }}" max="{{ '%g' % o.maximum }}" step="{{ '%g' % o.step }}" inputmode="decimal" required{% if locked %} disabled{% endif %}><em>{{ o.unit }}</em></span></label>
         {% endif %}
         {% if locked %}<p class="lock">Set by the {{ o.env }} variable in the container settings.</p>{% endif %}
+        {% if o.key == 'shrink_hardware' %}<p class="note hw">{{ hw_status }}</p>{% endif %}
       </div>
       {% if o.key == 'shrink_preset' %}
       <div class="opt">
@@ -955,7 +956,8 @@
       potatoItems = data.items;
       if (data.savings) $('#savings-text').textContent = data.savings;
       const active = data.items.filter((i) => P_ACTIVE.includes(i.status));
-      const running = active.find((i) => i.status !== 'pending');
+      const runningAll = active.filter((i) => i.status !== 'pending');
+      const running = runningAll[0];
       if (active.length) {
         if (!potatoCard) {
           potatoCard = document.createElement('div');
@@ -964,9 +966,10 @@
           potatoCard.querySelector('button').addEventListener('click', () => { pqDlg.showModal(); pqDlg.focus(); watchPotato(); });
           toasts.append(potatoCard);
         }
-        const rest = active.length - (running ? 1 : 0);
-        potatoCard.querySelector('.what').textContent = running ? `Potato: “${running.name}”` : 'Potato: starting…';
-        potatoCard.querySelector('.how').textContent = (running ? runText(running) : 'Waiting…') + (rest ? ` · ${rest} more waiting` : '');
+        const waiting = active.length - runningAll.length, also = runningAll.length - 1;
+        potatoCard.querySelector('.what').textContent = running
+          ? `Potato: “${running.name}”` + (also > 0 ? ` and ${also} more` : '') : 'Potato: starting…';
+        potatoCard.querySelector('.how').textContent = (running ? runText(running) : 'Waiting…') + (waiting ? ` · ${waiting} more waiting` : '');
         potatoCard.querySelector('.bar span').style.width = running ? (running.progress * 100).toFixed(1) + '%' : '0';
       } else if (potatoCard) {
         potatoCard.remove(); potatoCard = null;
