@@ -184,6 +184,23 @@ def wants_json() -> bool:
     return request.headers.get("X-Requested-With") == "XMLHttpRequest"
 
 
+def savings_text() -> str:
+    """The running total shown at the bottom of every page."""
+    totals = db.stats()
+    count = totals.get("shrunk_count", 0)
+    if not count:
+        return "No videos shrunk yet"
+    since = datetime.fromtimestamp(totals.get("created_at", time.time()))
+    # No-break spaces keep the size and the date in one piece when the line wraps.
+    size = human_size(max(totals.get("saved_bytes", 0), 0)).replace(" ", "\u00a0")
+    return f"Saved {size} on {count} video{'' if count == 1 else 's'} since {since:%b}\u00a0{since.day},\u00a0{since.year}"
+
+
+@app.context_processor
+def savings():
+    return {"savings_text": savings_text()} if request.endpoint not in ("login", "static") else {}
+
+
 @app.context_processor
 def asset_version():
     try:
@@ -767,7 +784,8 @@ def potato_jobs():
         "options": presets.job_label(r["options"]), "note": r["note"] or "",
         "started_at": r["started_at"] or 0, "finished_at": r["finished_at"] or 0,
     } for r in db.shrinks_view()]
-    return jsonify(ok=True, now=int(time.time()), items=items, work_problem=media.work_ready())
+    return jsonify(ok=True, now=int(time.time()), items=items, work_problem=media.work_ready(),
+                   savings=savings_text())
 
 
 @app.route("/potato/cancel", methods=["POST"])

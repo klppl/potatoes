@@ -504,6 +504,8 @@ def finish_shrink(conn, shrink_id: int, status: str, note: str, **fields) -> Non
     sets = "".join(f", {key} = ?" for key in fields)
     conn.execute(f"UPDATE shrinks SET status = ?, note = ?, finished_at = ?, stage = NULL, speed = NULL{sets} WHERE id = ?",
                  (status, note, int(time.time()), *fields.values(), shrink_id))
+    if status == "done":
+        db.count_shrink(conn, shrink_id)
 
 
 def percent_saved(before: int, after: int) -> str:

@@ -72,7 +72,27 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+-- Running totals that outlive the lists above: created_at, saved_bytes, shrunk_count.
+CREATE TABLE IF NOT EXISTS stats (
+    key TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+);
 """
+# Filled in once per database. For one made before the stats table existed, the start is the
+# oldest time found in it, and the totals count the shrinks it still lists.
+STATS_START = """
+INSERT OR IGNORE INTO stats (key, value)
+    SELECT 'created_at', CAST(MIN(t) AS INTEGER) FROM (
+        SELECT CAST(strftime('%s', 'now') AS INTEGER) AS t
+        UNION ALL SELECT MIN(ts) FROM log UNION ALL SELECT MIN(marked_at) FROM marks
+        UNION ALL SELECT MIN(created_at) FROM jobs UNION ALL SELECT MIN(created_at) FROM shrinks);
+INSERT OR IGNORE INTO stats (key, value)
+    SELECT 'saved_bytes', COALESCE(SUM(MAX(src_size - new_size, 0)), 0) FROM shrinks
+    WHERE status = 'done' AND new_size IS NOT NULL;
+INSERT OR IGNORE INTO stats (key, value)
+    SELECT 'shrunk_count', COUNT(*) FROM shrinks WHERE status = 'done';
+"""
+_started = False
 LOG_KEEP_ROWS = 20000
 
 ACTIVE = ("pending", "deleting")
@@ -84,8 +104,24 @@ def connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=10000")
+    global _started
     conn.executescript(SCHEMA)
+    if not _started:
+        conn.executescript(STATS_START)
+        _started = True
     return conn
+
+
+def count_shrink(conn: sqlite3.Connection, shrink_id: int) -> None:
+    """Add a finished shrink's saving to the running totals, in the caller's transaction."""
+    conn.execute("""UPDATE stats SET value = value + (SELECT MAX(src_size - COALESCE(new_size, src_size), 0)
+                    FROM shrinks WHERE id = ?) WHERE key = 'saved_bytes'""", (shrink_id,))
+    conn.execute("UPDATE stats SET value = value + 1 WHERE key = 'shrunk_count'")
+
+
+def stats() -> dict[str, int]:
+    with connect() as conn:
+        return {row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM stats")}
 
 
 def mark(rel: str, is_dir: bool, size: int, mtime: int, delay: int,

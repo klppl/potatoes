@@ -132,6 +132,10 @@ MP4 and MKV files keep their container; other formats (AVI, WMV…) become `.mkv
 tracks, chapters and metadata are kept (MP4 keeps text subtitles only). The file keeps its
 modification time.
 
+The bottom of every page shows how much potato has saved since its database was created, and on
+how many videos. The total is kept in the database, so clearing the queue or the history does not
+lower it.
+
 A card shows the progress; Details opens the queue, with Cancel for each video and for all, and
 the recent results. A restart starts the current video over; anything left in `/work` is removed
 at start. In read-only mode the worker finishes the current encode but waits to swap the files.

@@ -152,6 +152,7 @@
       <svg class="i"><use href="#i-folder"/></svg>
       <span id="empty-text">This folder is empty. Tap Upload to add files.</span>
     </div>
+    {% include "_savings.html" %}
     <p class="foot">{{ root }}</p>
   </main>
 
@@ -952,6 +953,7 @@
         data = await res.json();
       } catch { potatoTimer = setTimeout(watchPotato, 6000); return; }
       potatoItems = data.items;
+      if (data.savings) $('#savings-text').textContent = data.savings;
       const active = data.items.filter((i) => P_ACTIVE.includes(i.status));
       const running = active.find((i) => i.status !== 'pending');
       if (active.length) {
