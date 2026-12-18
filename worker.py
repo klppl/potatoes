@@ -1,14 +1,16 @@
-"""Background worker: the only code in potato that deletes, copies or moves files and folders.
+"""Background worker: the only code in potato that deletes, copies, moves or replaces files and folders.
 
 It removes items the file manager marked for deletion once their delay has passed
 (the Delete after option, default 8 hours), after checking each one is still the
 item that was marked. It also carries out the copy and move jobs the file manager
-queues (see "Copy and move" below).
+queues (see "Copy and move" below), and shrinks videos for potato (see "Potato" below).
 """
 import errno
+import json
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -16,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 import db
+import media
 import settings
 
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
@@ -396,6 +399,276 @@ def transfer_loop() -> None:
             time.sleep(5)
 
 
+# ---- Potato: shrinking videos ---------------------------------------------------
+# One video at a time, on its own thread so copies and moves don't wait behind hours-long
+# encodes. The video is copied into the work folder (on the cache drive) and encoded there at
+# the lowest CPU priority, so the array disk can rest and other apps come first. The original
+# stays in place and playable throughout. When the new file checks out, it's copied next to the
+# original under a hidden temporary name; then the original is renamed "name.old" and goes to
+# the trash (the usual delay applies), and the new file takes the original's name.
+
+class ShrinkProgress:
+    """Saves a shrink's stage and progress every few seconds, and notices a request to cancel."""
+
+    def __init__(self, shrink_id: int):
+        self.id, self.last = shrink_id, 0.0
+
+    def update(self, stage: str, fraction: float, speed: str | None = None, force: bool = False) -> None:
+        if not force and time.monotonic() - self.last < 2:
+            return
+        self.last = time.monotonic()
+        with db.connect() as conn:
+            conn.execute("UPDATE shrinks SET stage = ?, progress = ?, speed = ? WHERE id = ?",
+                         (stage, round(min(max(fraction, 0.0), 1.0), 4), speed, self.id))
+            status = conn.execute("SELECT status FROM shrinks WHERE id = ?", (self.id,)).fetchone()[0]
+        if status == "cancelling":
+            raise Cancelled()
+
+
+def copy_file(src: Path, dest: Path, report) -> None:
+    """Copy one file to a new name (never over an existing one), reporting the fraction done."""
+    total, done = src.stat().st_size, 0
+    with open(src, "rb") as fin, open(dest, "xb") as fout:
+        while chunk := fin.read(CHUNK):
+            fout.write(chunk)
+            done += len(chunk)
+            report(done / total if total else 1.0)
+        fout.flush()
+        os.fsync(fout.fileno())
+
+
+def encode(cmd: list[str], seconds: float, progress: ShrinkProgress) -> None:
+    """Run ffmpeg at the lowest priority, following its progress. Cancelling stops it."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            preexec_fn=lambda: os.nice(19))
+    errors: list[str] = []
+    reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)
+    reader.start()
+    position, speed = 0.0, None
+    try:
+        for line in proc.stdout:
+            key, _, value = line.strip().partition("=")
+            if key == "out_time_us" and value.isdigit():
+                position = int(value) / 1e6
+            elif key == "speed" and value not in ("N/A", ""):
+                speed = value
+            elif key == "progress":
+                progress.update("encoding", position / seconds if seconds else 0, speed)
+        proc.wait()
+    except BaseException:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        raise
+    reader.join(timeout=5)
+    if proc.returncode != 0:
+        last = [e.strip() for e in errors if e.strip()]
+        raise ValueError("ffmpeg stopped: " + (last[-1] if last else f"exit code {proc.returncode}"))
+
+
+def rel_of(path: Path) -> str:
+    return path.relative_to(ROOT).as_posix()
+
+
+def in_trash(rel: str) -> bool:
+    marks = db.active_marks()
+    while rel:
+        if rel in marks:
+            return True
+        rel = os.path.dirname(rel)
+    return False
+
+
+def old_name(src: Path) -> Path:
+    """name.old, or name.1.old, name.2.old... whichever is free."""
+    n = 0
+    while True:
+        candidate = src.parent / (f"{src.name}.old" if n == 0 else f"{src.name}.{n}.old")
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
+        n += 1
+
+
+def finish_shrink(conn, shrink_id: int, status: str, note: str, **fields) -> None:
+    sets = "".join(f", {key} = ?" for key in fields)
+    conn.execute(f"UPDATE shrinks SET status = ?, note = ?, finished_at = ?, stage = NULL, speed = NULL{sets} WHERE id = ?",
+                 (status, note, int(time.time()), *fields.values(), shrink_id))
+
+
+def percent_saved(before: int, after: int) -> str:
+    return f"{100 * (before - after) / before:.0f}%" if before else "0%"
+
+
+def run_shrink(job) -> None:
+    shrink_id, src_rel = job["id"], job["src"]
+    progress = ShrinkProgress(shrink_id)
+    jobdir = media.WORK / f"potato-{shrink_id}"
+    temp = old = src = None
+    swapped = False
+    try:
+        opts = media.parse_options(json.loads(job["options"]))
+        src = target_for(src_rel)
+        if src.is_symlink() or not src.is_file():
+            raise ValueError("it's no longer there")
+        if in_trash(src_rel):
+            raise ValueError("it's in the trash")
+        if not os.access(src.parent, os.W_OK):
+            raise ValueError("its folder is read-only")
+        problem = media.work_ready()
+        if problem:
+            raise ValueError(problem)
+        before = src.stat()
+        free = shutil.disk_usage(media.WORK).free
+        if free < before.st_size * 2 + 2**30:
+            raise ValueError(f"not enough room in the work folder ({human(free)} free, it needs about {human(before.st_size * 2)})")
+        with db.connect() as conn:
+            conn.execute("UPDATE shrinks SET src_size = ?, started_at = ? WHERE id = ?",
+                         (before.st_size, int(time.time()), shrink_id))
+        log(f"shrinking {src_rel} ({human(before.st_size)}): {media.describe(opts)}")
+
+        jobdir.mkdir(exist_ok=True)
+        work_src = jobdir / ("source" + src.suffix.lower())
+        progress.update("copying", 0, force=True)
+        copy_file(src, work_src, lambda f: progress.update("copying", f))
+        info = media.probe(work_src)
+        reason = media.skip_reason(info, opts)
+        if reason:
+            with db.connect() as conn:
+                finish_shrink(conn, shrink_id, "skipped", reason)
+            log(f"skipped shrinking {src_rel}: {reason}")
+            return
+
+        out_name = media.output_name(src.name)
+        work_out = jobdir / ("new" + os.path.splitext(out_name)[1])
+        progress.update("encoding", 0, force=True)
+        encode(media.command(info, work_src, work_out, opts), media.duration(info), progress)
+        progress.update("checking", 0, force=True)
+        media.check_output(info, media.probe(work_out))
+        new_size = work_out.stat().st_size
+        if new_size > before.st_size * (1 - media.MIN_SAVING):
+            note = (f"Not worth it: the new file would be {human(new_size)}, "
+                    + (f"only {percent_saved(before.st_size, new_size)} smaller." if new_size < before.st_size else "no smaller.")
+                    + " The original was kept.")
+            with db.connect() as conn:
+                finish_shrink(conn, shrink_id, "skipped", note, new_size=new_size)
+            log(f"skipped shrinking {src_rel}: {note}")
+            return
+
+        while settings.get("read_only"):  # don't swap files while read-only mode is on
+            progress.update("waiting", 0, force=True)
+            time.sleep(5)
+        src = target_for(src_rel)
+        now_st = src.stat() if src.is_file() and not src.is_symlink() else None
+        if now_st is None or (now_st.st_size, now_st.st_mtime) != (before.st_size, before.st_mtime) or in_trash(src_rel):
+            raise ValueError("it changed or moved while being shrunk, so it was left as it is")
+        folder = src.parent
+        final = folder / out_name
+        if out_name != src.name and (final.exists() or final.is_symlink()):
+            final = free_name(folder, out_name, False)
+        old = old_name(src)
+        temp = folder / f".potato-{shrink_id}-{out_name}.part"
+        with db.connect() as conn:
+            conn.execute("UPDATE shrinks SET temp = ?, old = ?, dest = ? WHERE id = ?",
+                         (rel_of(temp), rel_of(old), rel_of(final), shrink_id))
+        progress.update("replacing", 0, force=True)
+        copy_file(work_out, temp, lambda f: progress.update("replacing", f))
+        if temp.stat().st_size != new_size:
+            raise ValueError("the new file didn't copy over completely")
+        keep_times(src, temp)
+        # The swap: two renames in the same folder, not cancellable.
+        os.rename(src, old)
+        swapped = True
+        os.rename(temp, final)
+        temp = None
+        saved = percent_saved(before.st_size, new_size)
+        note = f"Saved {saved}: {human(before.st_size)} → {human(new_size)}. The original is in the trash as “{old.name}”."
+        with db.connect() as conn:
+            db.mark(rel_of(old), False, before.st_size, int(before.st_mtime), settings.delete_delay(), conn)
+            finish_shrink(conn, shrink_id, "done", note, new_size=new_size)
+        renamed = f" → {final.name}" if final.name != src.name else ""
+        log(f"shrank {src_rel}{renamed}: {human(before.st_size)} → {human(new_size)} (saved {saved}); "
+            f"the original is in the trash as {old.name}")
+    except Cancelled:
+        with db.connect() as conn:
+            finish_shrink(conn, shrink_id, "cancelled", "Cancelled. The original was left as it is.")
+        log(f"cancelled shrinking {src_rel}")
+    except (OSError, ValueError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        if swapped and temp is not None and old is not None and src is not None:
+            try:  # the new file couldn't take the name: put the original back
+                os.rename(old, src)
+            except OSError as undo:
+                log(f"could not put {old} back as {src}: {undo}")
+        reason = getattr(exc, "strerror", None) or str(exc)
+        with db.connect() as conn:
+            finish_shrink(conn, shrink_id, "failed", f"Couldn’t shrink it: {reason}. The original was left as it is.")
+        log(f"could not shrink {src_rel}: {reason}")
+    finally:
+        if temp is not None and (temp.exists() or temp.is_symlink()):
+            remove_partial(temp)
+        if jobdir.exists():
+            shutil.rmtree(jobdir, ignore_errors=True)
+
+
+def recover_shrinks() -> None:
+    """Shrinks cut short by a restart: finish a swap that was under way, or start over."""
+    if media.work_ready() is None:
+        for leftover in media.WORK.glob("potato-*"):  # only potato's own folders in the work folder
+            shutil.rmtree(leftover, ignore_errors=True)
+    with db.connect() as conn:
+        jobs = conn.execute("SELECT * FROM shrinks WHERE status IN ('running', 'cancelling')").fetchall()
+    for job in jobs:
+        src = ROOT / job["src"]
+        temp = ROOT / job["temp"] if job["temp"] else None
+        old = ROOT / job["old"] if job["old"] else None
+        final = ROOT / job["dest"] if job["dest"] else None
+        # job["old"] is a name that was free when chosen, so if it exists the original was renamed to it.
+        if old is not None and old.is_file() and final is not None:
+            if temp is not None and temp.is_file() and not final.exists():
+                os.rename(temp, final)  # crashed between the two renames
+            if final.is_file() and not (temp is not None and temp.exists()):
+                st = old.stat()
+                with db.connect() as conn:
+                    db.mark(job["old"], False, st.st_size, int(st.st_mtime), settings.delete_delay(), conn)
+                    finish_shrink(conn, job["id"], "done", f"Finished after a restart. The original is in the trash as “{old.name}”.",
+                                  new_size=final.stat().st_size)
+                log(f"finished shrinking {job['src']} after a restart")
+                continue
+        if temp is not None and temp.exists() and src.exists():
+            remove_partial(temp)
+        with db.connect() as conn:
+            if job["status"] == "cancelling":
+                finish_shrink(conn, job["id"], "cancelled", "Cancelled. The original was left as it is.")
+            else:
+                conn.execute("UPDATE shrinks SET status = 'pending', stage = NULL, progress = 0, speed = NULL, "
+                             "temp = NULL, old = NULL, dest = NULL, note = 'Interrupted by a restart; starting over.' WHERE id = ?",
+                             (job["id"],))
+        log(f"shrinking {job['src']} was interrupted by a restart" + ("" if job["status"] == "cancelling" else "; it will start over"))
+
+
+def claim_shrink():
+    with db.connect() as conn:
+        job = conn.execute("SELECT * FROM shrinks WHERE status = 'pending' ORDER BY id LIMIT 1").fetchone()
+        if job and conn.execute("UPDATE shrinks SET status = 'running', note = NULL WHERE id = ? AND status = 'pending'",
+                                (job["id"],)).rowcount:
+            return job
+    return None
+
+
+def shrink_loop() -> None:
+    while True:
+        try:
+            job = None if settings.get("read_only") else claim_shrink()
+            if job is None:
+                time.sleep(2)
+                continue
+            run_shrink(job)
+        except Exception as exc:  # keep going with the next video
+            log(f"error in potato: {exc!r}")
+            time.sleep(5)
+
+
 def main() -> None:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with db.connect() as conn:
@@ -405,7 +678,9 @@ def main() -> None:
     for problem in settings.problems():
         log(f"could not use {problem}")
     recover_jobs()
+    recover_shrinks()
     threading.Thread(target=transfer_loop, daemon=True).start()
+    threading.Thread(target=shrink_loop, daemon=True).start()
     while True:
         try:
             run_once()

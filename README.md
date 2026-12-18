@@ -6,11 +6,13 @@ A small web file manager for one folder, built for phones and tablets.
 
 Every push to `main` builds the image with GitHub Actions and publishes it as
 `ghcr.io/stlxiii/potato:latest`. Start the container, with the folder to manage mounted at
-`/data`:
+`/data` and a fast scratch folder (an SSD, such as Unraid's cache drive) at `/work` for shrinking
+videos:
 
 ```sh
 docker run -d --name potato -p 5000:5000 -e POTATO_PASSWORD=choose-a-password \
-  -v /path/to/files:/data -v /path/to/potato-config:/config ghcr.io/stlxiii/potato:latest
+  -v /path/to/files:/data -v /path/to/potato-config:/config -v /path/on/ssd/potato-work:/work \
+  ghcr.io/stlxiii/potato:latest
 ```
 
 To try local changes, build the image yourself with `docker build -t potato .` and run
@@ -28,6 +30,7 @@ Then open http://localhost:5000 and sign in with that password.
 | `UMASK` | Permissions for new files and folders. Default `000` (folders 777, files 666, as on Unraid's shares); `022` makes them writable by their owner only. |
 | `DATA_ROOT` | Folder to manage inside the container. Default `/data`. |
 | `POTATO_DB` | Database of items marked for deletion. Default `/config/potato.db`; mount `/config` so it survives a recreate. |
+| `POTATO_WORK` | Scratch folder for shrinking videos. Default `/work`. Potato only offers shrinking when a volume is mounted there. |
 | `POTATO_WORKER_POLL_SECONDS` | How often the worker checks for items to remove. Default `5`. |
 | `POTATO_DEV` | `1` only for a test copy: no password, its own cookie, and a Dev badge. Never set it on the real one. |
 
@@ -94,10 +97,38 @@ Keep history for), and still passes it to the container log.
 or overwrite calls appear anywhere but `worker.py`. Uploads never overwrite: a name that is
 taken gets a number, as in `file (1).txt`.
 
+## Potato: shrinking videos
+
+The potato button on a video or a folder (also in the action sheet and the selection bar) opens
+the shrink dialog: codec (x265/HEVC or AV1), quality, an optional maximum height (1080p, 720p or
+480p), audio (keep, or AAC stereo), and whether to skip videos already in that codec. For a folder,
+every video inside it counts, subfolders included; hidden items, links and items in the trash are
+left out, and so are videos in read-only folders.
+
+The worker shrinks one video at a time with ffmpeg, at the lowest CPU priority, and in software
+(x265 or SVT-AV1), so a two-hour 1080p movie takes a few hours on a 4-core CPU. For each video:
+
+1. It copies the original to `/work` and encodes the copy there. The original stays where it is,
+   and can still be played, until the end.
+2. It checks the result (a video track, same length) and keeps it only if it is at least 5%
+   smaller. HDR and Dolby Vision videos are skipped: their colors would not survive.
+3. If the original hasn't changed in the meantime, it copies the new file next to it under a
+   temporary name, renames the original to `name.old` and the new file to the original's name, and
+   puts `name.old` in the trash for the usual delay (Options → Delete after). Until then it can be
+   restored from the trash.
+
+MP4 and MKV files keep their container; other formats (AVI, WMV…) become `.mkv`. Audio, subtitle
+tracks, chapters and metadata are kept (MP4 keeps text subtitles only). The file keeps its
+modification time.
+
+A card shows the progress; Details opens the queue, with Cancel for each video and for all, and
+the recent results. A restart starts the current video over; anything left in `/work` is removed
+at start. In read-only mode the worker finishes the current encode but waits to swap the files.
+
 ## Dev copy
 
 `dev/` runs a second copy for testing on the Unraid host, `potato-dev` on port 8384, with no
-password. It mounts Movies and TV read-only, plus `MockMedia` writable, and keeps its
+password. It mounts Movies and TV read-only, plus `MockMedia` writable, and keeps its work folder and
 database in `/path/to/potato-dev`.
 
 - `dev/run-dev.sh` builds the image `potato:dev` from this folder and recreates the container.

@@ -45,7 +45,7 @@ def classify(source: str, text: str) -> tuple[str, str]:
     level = "info"
     if source == "worker":
         text = WORKER_PREFIX.sub("", text)
-        if text.startswith(("deleted", "copied", "moved")):
+        if text.startswith(("deleted", "copied", "moved", "shrank", "finished shrinking")):
             level = "ok"
         elif text.startswith(("could not", "skipped", "cancelled")) or "interrupted by a restart" in text:
             level = "warn"
@@ -136,6 +136,12 @@ def become_user() -> None:
         st = os.lstat(path)
         if (st.st_uid, st.st_gid) != (uid, gid):
             os.lchown(path, uid, gid)
+    # The work folder for shrinking: Docker makes a missing host folder as root, so take it over
+    # (the folder itself only; potato clears what's inside it at start).
+    work = os.environ.get("POTATO_WORK", "/work")
+    if os.path.ismount(work) and (os.stat(work).st_uid, os.stat(work).st_gid) != (uid, gid):
+        os.chown(work, uid, gid)
+        say(f"gave the work folder {work} to {uid}:{gid}")
     os.setgroups([])
     os.setgid(gid)
     os.setuid(uid)

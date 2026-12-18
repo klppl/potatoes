@@ -61,6 +61,30 @@ mkdir -p "$M/Movies/Empty Folder (2022)"
 vid "$M/Movies/.Hidden Movie (2000)/Hidden Movie (2000).mkv"
 ln -s "Alpha Test (2001)" "$M/Movies/Link to Alpha Test"
 
+# Bigger clips for potato (shrinking): detailed, high bitrate H.264, so x265 and AV1 have room to save
+big() {
+  mkdir -p "$(dirname "$1")"
+  ff -f lavfi -i "mandelbrot=size=640x360:rate=24" -f lavfi -i "sine=frequency=330:duration=$2" -t "$2" \
+     -c:v libx264 -preset ultrafast -crf 14 -pix_fmt yuv420p -c:a aac -b:a 128k "$1"
+}
+big "$M/Movies/Potato Test (2024)/Potato Test (2024).mkv" 20
+srt "$M/Movies/Potato Test (2024)/Potato Test (2024).en.srt"
+big "$M/Movies/Potato Test MP4 (2024)/Potato Test MP4 (2024).mp4" 15
+ff -f lavfi -i "mandelbrot=size=640x360:rate=24" -t 10 -c:v mpeg4 -q:v 2 "$M/Movies/Potato Test AVI (1999).avi"
+# Embedded subtitles and a second audio track (MKV keeps them all; MP4 keeps its mov_text and AC-3)
+mkdir -p "$M/Movies/Subs Test (2020)" "$M/Movies/Subs MP4 (2020)" "$M/Movies/Already HEVC (2020)"
+S=/tmp/subs.srt; srt "$S"
+ff -f lavfi -i "mandelbrot=size=640x360:rate=24" -f lavfi -i "sine=frequency=330:duration=12" \
+   -f lavfi -i "sine=frequency=500:duration=12" -i "$S" -t 12 -map 0 -map 1 -map 2 -map 3 \
+   -c:v libx264 -preset ultrafast -crf 14 -c:a:0 aac -c:a:1 ac3 -c:s srt \
+   -metadata:s:s:0 language=eng -metadata:s:a:1 language=fre "$M/Movies/Subs Test (2020)/Subs Test (2020).mkv"
+ff -f lavfi -i "mandelbrot=size=640x360:rate=24" -f lavfi -i "sine=frequency=330:duration=12" -i "$S" -t 12 \
+   -map 0 -map 1 -map 2 -c:v libx264 -preset ultrafast -crf 14 -c:a ac3 -c:s mov_text "$M/Movies/Subs MP4 (2020)/Subs MP4 (2020).mp4"
+# Already HEVC: skipped when "Skip videos already in this codec" is on
+ff -f lavfi -i "mandelbrot=size=640x360:rate=24" -t 8 -c:v libx265 -preset ultrafast -crf 20 -x265-params log-level=error \
+   "$M/Movies/Already HEVC (2020)/Already HEVC (2020).mkv"
+rm -f "$S"
+
 # TV
 D="$M/TV/Mock Show (2010)"
 mkdir -p "$D"; printf 'title: Mock Show\nyear: 2010\n' > "$D/.plexmatch"

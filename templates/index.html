@@ -37,6 +37,7 @@
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
     <symbol id="i-move" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM10 13h6M13.5 10.5 16 13l-2.5 2.5"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-potato" viewBox="0 0 24 24"><path d="M8.5 4.2c3-1.6 7.4-1 9.6 1.6 2.3 2.7 2.4 7.3.4 10.6-2 3.3-6 4.7-9.4 3.5-3.4-1.2-5.6-4.6-5.3-8.1.2-3.2 1.9-6.1 4.7-7.6z"/><path d="M9 9.2h.01M14.5 8h.01M15.6 13.4h.01M10.2 14.6h.01"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
   </svg>
 
@@ -127,6 +128,13 @@
         <span class="acts">
           {% if not item.is_dir %}
           <a class="btn icon wide" href="{{ url_for('download', path=item.rel) }}" title="Download" aria-label="Download {{ item.name }}"><svg class="i"><use href="#i-download"/></svg></a>
+          {% else %}
+          <span class="btn icon wide" aria-hidden="true"></span>
+          {% endif %}
+          {% if not item.deleted and not read_only and (item.is_dir or item.kind == 'video') %}
+          <button class="btn icon wide potato-btn" type="button" data-action="potato" title="Potato: shrink videos" aria-label="Shrink {{ item.name }}"><svg class="i"><use href="#i-potato"/></svg></button>
+          {% else %}
+          <span class="btn icon wide" aria-hidden="true"></span>
           {% endif %}
           {% if item.own_mark %}
           <button class="btn icon wide" type="button" data-action="restore" title="Restore" aria-label="Restore {{ item.name }}"><svg class="i"><use href="#i-restore"/></svg></button>
@@ -158,6 +166,7 @@
         <a class="btn" id="sheet-download" href="#"><svg class="i"><use href="#i-download"/></svg>Download</a>
         <button class="btn" type="button" id="sheet-copy"><svg class="i"><use href="#i-copy"/></svg>Copy to…</button>
         <button class="btn" type="button" id="sheet-move"><svg class="i"><use href="#i-move"/></svg>Move to…</button>
+        <button class="btn" type="button" id="sheet-potato"><svg class="i"><use href="#i-potato"/></svg>Potato: shrink…</button>
         <button class="btn danger-text" type="button" id="sheet-delete"><svg class="i"><use href="#i-trash"/></svg>Delete</button>
         <button class="btn" type="button" id="sheet-restore"><svg class="i"><use href="#i-restore"/></svg>Restore</button>
         <p class="note" id="sheet-note" hidden></p>
@@ -199,6 +208,7 @@
       <div class="selacts">
         <button class="btn" type="button" id="sel-copy" disabled><svg class="i"><use href="#i-copy"/></svg>Copy</button>
         <button class="btn" type="button" id="sel-move" disabled><svg class="i"><use href="#i-move"/></svg>Move</button>
+        <button class="btn" type="button" id="sel-potato" disabled{% if read_only %} hidden{% endif %}><svg class="i"><use href="#i-potato"/></svg>Potato</button>
         <button class="btn danger-text" type="button" id="sel-delete" disabled><svg class="i"><use href="#i-trash"/></svg>Delete</button>
       </div>
     </div>
@@ -225,6 +235,60 @@
       <div class="row2">
         <button class="btn" type="button" data-close>Done</button>
         <button class="btn danger" type="button" id="trash-all" hidden>Delete all now</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="potato" tabindex="-1">
+    <form class="dlg" id="potato-form" novalidate>
+      <div class="head">
+        <span class="ficon k-potato"><svg class="i"><use href="#i-potato"/></svg></span>
+        <div style="min-width:0"><h2>Potato: shrink videos</h2><p id="potato-sub">Counting videos…</p></div>
+      </div>
+      <label class="field"><span>Codec</span>
+        <select name="codec">
+          <option value="x265">x265 (HEVC): plays almost anywhere</option>
+          <option value="av1">AV1: smallest, newer devices only</option>
+        </select></label>
+      <label class="field"><span>Quality</span>
+        <select name="quality">
+          <option value="high">Higher quality</option>
+          <option value="balanced" selected>Balanced</option>
+          <option value="small">Smaller files</option>
+        </select></label>
+      <label class="field"><span>Resolution</span>
+        <select name="height">
+          <option value="0">Keep as is</option>
+          <option value="1080">1080p at most</option>
+          <option value="720">720p at most</option>
+          <option value="480">480p at most</option>
+        </select></label>
+      <label class="field"><span>Audio</span>
+        <select name="audio">
+          <option value="keep">Keep as is</option>
+          <option value="aac">AAC stereo (smaller)</option>
+        </select></label>
+      <label class="switch"><span><b>Skip videos already in this codec</b><small>Unless they’re bigger than the resolution above</small></span>
+        <input type="checkbox" name="skip_same" value="1" checked><i aria-hidden="true"></i></label>
+      <p class="note">One video at a time, in the work folder. Each original stays in place until its smaller version is ready, then goes to the trash as “name.old” for {{ delay_text }}. HDR videos are skipped.</p>
+      <p class="note err" id="potato-error" hidden></p>
+      <div class="row2">
+        <button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn primary" type="submit" id="potato-go" disabled>Shrink</button>
+      </div>
+      <button class="linkbtn" type="button" id="potato-show-queue">Show the potato queue</button>
+    </form>
+  </dialog>
+
+  <dialog id="potato-queue" tabindex="-1">
+    <div class="dlg">
+      <h2>Potato queue</h2>
+      <p id="pq-sub">Loading…</p>
+      <ul class="tlist" id="pq-list"></ul>
+      <div class="row2">
+        <button class="btn" type="button" id="pq-clear" hidden>Clear finished</button>
+        <button class="btn danger-text" type="button" id="pq-cancel" hidden>Cancel all</button>
+        <button class="btn primary" type="button" data-close>Done</button>
       </div>
     </div>
   </dialog>
@@ -363,6 +427,7 @@
       if (!dir) { $('#sheet-open').href = row.dataset.openUrl; $('#sheet-download').href = row.dataset.downloadUrl; }
       $('#sheet-delete').hidden = deleted || READ_ONLY;
       $('#sheet-copy').hidden = deleted || READ_ONLY; $('#sheet-move').hidden = deleted || READ_ONLY;
+      $('#sheet-potato').hidden = deleted || READ_ONLY || !(dir || row.dataset.kind === 'video');
       $('#sheet-restore').hidden = !own;
       const note = $('#sheet-note');
       note.hidden = !deleted;
@@ -372,6 +437,7 @@
     $('#sheet-delete').addEventListener('click', () => { sheet.close(); openConfirm([current]); });
     $('#sheet-copy').addEventListener('click', () => { sheet.close(); openPicker('copy', [current]); });
     $('#sheet-move').addEventListener('click', () => { sheet.close(); openPicker('move', [current]); });
+    $('#sheet-potato').addEventListener('click', () => { sheet.close(); openPotato([current]); });
     $('#sheet-restore').addEventListener('click', () => { sheet.close(); restore(current); });
     $('#sheet-open').addEventListener('click', () => sheet.close());
     $('#sheet-download').addEventListener('click', () => sheet.close());
@@ -382,6 +448,7 @@
       if (btn.dataset.action === 'sheet') openSheet(row);
       if (btn.dataset.action === 'delete') openConfirm([row]);
       if (btn.dataset.action === 'restore') restore(row);
+      if (btn.dataset.action === 'potato') openPotato([row]);
     });
 
     // What's listed: search text, plus the Filters switches for hidden and deleted items
@@ -481,7 +548,7 @@
     function updateSel() {
       const n = selected.size;
       $('#sel-count').textContent = n ? `${n} selected` : 'Tap items to select';
-      ['#sel-copy', '#sel-move', '#sel-delete'].forEach((id) => { $(id).disabled = !n; });
+      ['#sel-copy', '#sel-move', '#sel-potato', '#sel-delete'].forEach((id) => { $(id).disabled = !n; });
       const vis = rows.filter((r) => !r.hidden && selectable(r));
       $('#sel-all').hidden = !vis.length;
       $('#sel-all').textContent = vis.length && vis.every((r) => selected.has(r)) ? 'Select none' : 'Select all';
@@ -514,6 +581,7 @@
     $('#sel-copy').addEventListener('click', () => openPicker('copy', chosen()));
     $('#sel-move').addEventListener('click', () => openPicker('move', chosen()));
     $('#sel-delete').addEventListener('click', () => openConfirm(chosen()));
+    $('#sel-potato').addEventListener('click', () => openPotato(chosen()));
 
     // Folder picker for copy and move. It starts in this folder; only folders where files
     // can be added can be chosen.
@@ -732,6 +800,151 @@
       trashItems = []; trashChanged = false;
       trashDlg.showModal(); trashDlg.focus(); loadTrash();
     });
+    // Potato: shrink videos. The dialog counts the videos in what was chosen, then queues them;
+    // worker.py shrinks them one at a time. A card follows the queue while it runs.
+    const potatoDlg = $('#potato'), potatoForm = $('#potato-form'), potatoGo = $('#potato-go'), potatoErr = $('#potato-error');
+    let potatoPaths = [];
+    const potatoFields = ['codec', 'quality', 'height', 'audio', 'skip_same'];
+    const potatoOptions = () => Object.fromEntries(potatoFields.map((k) => {
+      const el = potatoForm.elements[k]; return [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value];
+    }));
+    const openPotato = async (rowsIn) => {
+      potatoPaths = rowsIn.map((r) => r.dataset.rel);
+      potatoErr.hidden = true; potatoGo.disabled = true;
+      try {
+        const saved = JSON.parse(localStorage.getItem('potato.shrink') || 'null') || {};
+        potatoFields.forEach((k) => {
+          const el = potatoForm.elements[k];
+          if (saved[k] === undefined) return;
+          if (el.type === 'checkbox') el.checked = saved[k] === '1'; else el.value = saved[k];
+        });
+      } catch {}
+      const sub = $('#potato-sub');
+      sub.textContent = 'Counting videos…';
+      potatoDlg.showModal(); potatoDlg.focus();
+      const q = new URLSearchParams(); potatoPaths.forEach((p) => q.append('path', p));
+      try {
+        const res = await fetch({{ url_for('potato_preview') | tojson }} + '?' + q, { headers: XHR });
+        if (res.status === 401) { location.reload(); return; }
+        const d = await res.json();
+        if (d.problem) { sub.textContent = d.problem; return; }
+        if (!d.count) {
+          sub.textContent = d.blocked ? 'These videos are in read-only folders, so they can’t be replaced.' : 'There are no videos here.';
+          return;
+        }
+        sub.textContent = `${d.count} video${d.count === 1 ? '' : 's'} · ${d.size_h}`
+          + (d.blocked ? ` (${d.blocked} more in read-only folders are left out)` : '');
+        potatoGo.disabled = false;
+      } catch { sub.textContent = 'Couldn’t count the videos. Check the connection and try again.'; }
+    };
+    potatoForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const opts = potatoOptions();
+      try { localStorage.setItem('potato.shrink', JSON.stringify(opts)); } catch {}
+      const body = new URLSearchParams(opts); potatoPaths.forEach((p) => body.append('path', p));
+      potatoGo.disabled = true;
+      let d = { ok: false };
+      try {
+        const res = await fetch({{ url_for('potato_start') | tojson }}, { method: 'POST', headers: XHR, body });
+        if (res.status === 401) { location.reload(); return; }
+        d = await res.json();
+      } catch {}
+      if (!d.ok) { potatoErr.textContent = d.error || 'Something went wrong. Try again.'; potatoErr.hidden = false; potatoGo.disabled = false; return; }
+      potatoDlg.close();
+      setSelecting(false);
+      toast(d.count ? `${d.count} video${d.count === 1 ? '' : 's'} added to the potato queue.` + (d.already ? ` ${d.already} already there.` : '')
+        : 'Those videos are already in the potato queue.', 'success');
+      watchPotato();
+    });
+
+    const pqDlg = $('#potato-queue'), pqList = $('#pq-list');
+    const P_ACTIVE = ['pending', 'running', 'cancelling'];
+    const STAGES = { copying: 'Copying to the work folder', encoding: 'Shrinking', checking: 'Checking the new file',
+      replacing: 'Putting it in place', waiting: 'Waiting for read-only mode to be turned off' };
+    const pctText = (f) => Math.floor(f * 100) + '%';
+    const runText = (it) => it.status === 'cancelling' ? 'Cancelling…'
+      : (STAGES[it.stage] || 'Starting') + (it.stage && it.stage !== 'waiting' && it.stage !== 'checking' ? ' · ' + pctText(it.progress) : '')
+        + (it.stage === 'encoding' && it.speed ? ' · ' + it.speed : '');
+    let potatoCard = null, potatoTimer = null, potatoItems = [];
+    const potatoStart = Date.now() / 1000;
+    const potatoPost = async (url, fields) => { const r = await post(url, fields); if (r && !r.ok && r.error) toast(r.error, 'error'); watchPotato(); };
+    const renderQueue = (data) => {
+      const active = data.items.filter((i) => P_ACTIVE.includes(i.status)), done = data.items.filter((i) => !P_ACTIVE.includes(i.status));
+      const saved = done.filter((i) => i.status === 'done').reduce((n, i) => n + i.src_size - i.new_size, 0);
+      $('#pq-sub').textContent = (data.work_problem ? data.work_problem + ' ' : '')
+        + (active.length ? `${active.length} video${active.length === 1 ? '' : 's'} to go.` : 'Nothing waiting.')
+        + (saved > 0 ? ` Saved ${humanSize(saved)} so far today.` : '');
+      $('#pq-cancel').hidden = !active.length; $('#pq-clear').hidden = !done.length;
+      pqList.replaceChildren(...data.items.map((it) => {
+        const li = document.createElement('li');
+        li.innerHTML = '<span class="ficon k-potato"><svg class="i"><use href="#i-potato"/></svg></span><span class="t"><b></b><small class="where"></small><small class="state"></small></span><span class="ta"></span>';
+        li.querySelector('b').textContent = it.name;
+        li.querySelector('.where').textContent = (it.folder || 'Home') + ' · ' + it.src_size_h + ' · ' + it.options;
+        const st = li.querySelector('.state');
+        if (it.status === 'running' || it.status === 'cancelling') {
+          st.textContent = runText(it); st.classList.add('busy');
+          const bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = '<span></span>';
+          bar.firstChild.style.width = (it.progress * 100).toFixed(1) + '%';
+          if (it.stage === 'encoding' || it.stage === 'copying' || it.stage === 'replacing') li.querySelector('.t').append(bar);
+        } else if (it.status === 'pending') {
+          st.textContent = it.note || 'Waiting';
+        } else {
+          st.textContent = it.note || it.status;
+          st.classList.add(it.status === 'done' ? 'ok' : it.status === 'failed' ? 'err' : 'muted');
+        }
+        if (P_ACTIVE.includes(it.status) && it.status !== 'cancelling') {
+          const b = document.createElement('button');
+          b.className = 'btn danger-text'; b.type = 'button'; b.textContent = 'Cancel';
+          b.addEventListener('click', () => { b.disabled = true; potatoPost({{ url_for('potato_cancel') | tojson }}, { id: it.id }); });
+          li.querySelector('.ta').append(b);
+        }
+        return li;
+      }));
+    };
+    const watchPotato = async () => {
+      clearTimeout(potatoTimer);
+      let data;
+      try {
+        const res = await fetch({{ url_for('potato_jobs') | tojson }}, { headers: XHR });
+        if (res.status === 401) { location.reload(); return; }
+        data = await res.json();
+      } catch { potatoTimer = setTimeout(watchPotato, 6000); return; }
+      potatoItems = data.items;
+      const active = data.items.filter((i) => P_ACTIVE.includes(i.status));
+      const running = active.find((i) => i.status !== 'pending');
+      if (active.length) {
+        if (!potatoCard) {
+          potatoCard = document.createElement('div');
+          potatoCard.className = 'toast progress job potato-card';
+          potatoCard.innerHTML = '<div class="what"></div><div class="bar"><span></span></div><div class="jl"><small class="how"></small><button class="linkbtn" type="button">Details</button></div>';
+          potatoCard.querySelector('button').addEventListener('click', () => { pqDlg.showModal(); pqDlg.focus(); watchPotato(); });
+          toasts.append(potatoCard);
+        }
+        const rest = active.length - (running ? 1 : 0);
+        potatoCard.querySelector('.what').textContent = running ? `Potato: “${running.name}”` : 'Potato: starting…';
+        potatoCard.querySelector('.how').textContent = (running ? runText(running) : 'Waiting…') + (rest ? ` · ${rest} more waiting` : '');
+        potatoCard.querySelector('.bar span').style.width = running ? (running.progress * 100).toFixed(1) + '%' : '0';
+      } else if (potatoCard) {
+        potatoCard.remove(); potatoCard = null;
+        const finished = data.items.filter((i) => i.finished_at >= potatoStart);
+        const ok = finished.filter((i) => i.status === 'done');
+        const saved = ok.reduce((n, i) => n + i.src_size - i.new_size, 0);
+        const others = finished.length - ok.length;
+        const msg = `Potato is done: ${ok.length} shrunk` + (saved > 0 ? `, ${humanSize(saved)} saved` : '') + (others ? `, ${others} left as they were (see the queue)` : '') + '.';
+        if (ok.some((i) => (i.folder || '') === CURRENT)) {
+          try { sessionStorage.setItem('potato.toasts', JSON.stringify([[msg, 'success']])); } catch {}
+          location.reload(); return;
+        }
+        toast(msg, ok.length ? 'success' : '');
+      }
+      if (pqDlg.open) renderQueue(data);
+      if (active.length || pqDlg.open) potatoTimer = setTimeout(watchPotato, pqDlg.open ? 2000 : 4000);
+    };
+    $('#potato-show-queue').addEventListener('click', () => { potatoDlg.close(); pqDlg.showModal(); pqDlg.focus(); watchPotato(); });
+    $('#pq-cancel').addEventListener('click', () => potatoPost({{ url_for('potato_cancel') | tojson }}, { all: '1' }));
+    $('#pq-clear').addEventListener('click', () => potatoPost({{ url_for('potato_clear') | tojson }}, {}));
+    if ({{ potato_active | tojson }}) watchPotato();
+
     // Options: saved on the server, then the page reloads so everything follows the new values.
     // Options set by an environment variable are disabled and not sent.
     const optDlg = $('#options'), optForm = $('#options-form'), optErr = $('#options-error');

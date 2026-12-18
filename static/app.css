@@ -80,6 +80,7 @@ select { height: 44px; padding: 0 34px 0 14px; border-radius: 12px; border: 1px 
 .row:hover { background: var(--surface-2); }
 .ficon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; flex: none;
   color: var(--kc); background: color-mix(in srgb, var(--kc) 14%, transparent); }
+.k-potato { --kc: #a16207; }
 .k-folder { --kc: var(--k-folder); } .k-video { --kc: var(--k-video); } .k-audio { --kc: var(--k-audio); }
 .k-image { --kc: var(--k-image); } .k-text { --kc: var(--k-text); } .k-archive { --kc: var(--k-archive); } .k-file { --kc: var(--k-file); }
 .name-wrap { min-width: 0; flex: 1; }
@@ -95,7 +96,7 @@ select { height: 44px; padding: 0 34px 0 14px; border-radius: 12px; border: 1px 
   .cols { display: block; color: var(--muted); font-size: .875rem; padding: 0 8px; white-space: nowrap; }
   .cols.size { text-align: right; }
   .meta { display: none; }
-  .acts { width: 104px; justify-content: flex-end; }
+  .acts { width: 150px; justify-content: flex-end; }
   .acts .wide { display: inline-flex; }
   .acts .more { display: none; }
 }
@@ -275,6 +276,9 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .selinfo b { flex: 1; }
 .selacts { display: flex; gap: 8px; }
 .selacts .btn { flex: 1; border-radius: 12px; }
+@media (max-width: 520px) {
+  .selacts .btn { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2px; padding: 6px 4px; font-size: 13px; }
+}
 .selacts .btn:disabled, .btn:disabled { opacity: .45; cursor: default; }
 .btn.danger-text { color: var(--danger); }
 .linkbtn { background: none; border: 0; padding: 8px; color: var(--accent); font-weight: 600; cursor: pointer; }
@@ -304,3 +308,14 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 /* Copy and move progress */
 .job .jl { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .job .linkbtn { padding: 4px 0 0; font-size: .875rem; }
+
+/* Potato */
+.dlg .field { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 12px; }
+.dlg .field > span { font-weight: 600; }
+.dlg .field select { width: 100%; min-width: 0; font-size: 16px; }
+.tlist .state.ok { color: #15803d; }
+@media (prefers-color-scheme: dark) { .tlist .state.ok { color: #4ade80; } }
+.tlist .bar { height: 6px; border-radius: 3px; background: var(--surface-2); margin-top: 6px; overflow: hidden; }
+.tlist .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.acts .potato-btn:hover { color: #a16207; }
+#potato-show-queue { justify-self: center; font-size: .875rem; }

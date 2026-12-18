@@ -1,4 +1,5 @@
 import hmac
+import json
 import os
 import posixpath
 import secrets
@@ -11,6 +12,7 @@ from pathlib import Path
 from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 
 import db
+import media
 import settings
 
 app = Flask(__name__)
@@ -64,7 +66,7 @@ ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
 ROOT.mkdir(parents=True, exist_ok=True)
 
 KINDS = {
-    "video": {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".webm", ".mpg", ".mpeg", ".ts", ".m2ts", ".flv", ".ogv"},
+    "video": media.VIDEO_EXTS,
     "audio": {".mp3", ".flac", ".aac", ".m4a", ".wav", ".ogg", ".opus", ".wma", ".alac"},
     "image": {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".bmp", ".svg", ".tif", ".tiff"},
     "text": {".srt", ".sub", ".ass", ".ssa", ".vtt", ".idx", ".txt", ".nfo", ".md", ".log", ".json", ".xml", ".csv", ".pdf"},
@@ -191,7 +193,7 @@ def asset_version():
 
 
 # Not logged: assets, and what the Log page and trash list fetch while they're open.
-QUIET_GETS = ("/log/data", "/trash", "/jobs", "/folders", "/sizes")
+QUIET_GETS = ("/log/data", "/trash", "/jobs", "/folders", "/sizes", "/potato/jobs", "/potato/preview")
 
 
 @app.after_request
@@ -320,7 +322,8 @@ def index():
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
                                writable=can_write(directory), trash_count=len(marks),
                                read_only=read_only(), options=settings.current(), sizes_ready=sizes is not None,
-                               jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)))
+                               jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
+                               potato_active=any(s["status"] in db.SHRINK_ACTIVE for s in db.shrinks_view(0)))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")
         return redirect(url_for("index"))
@@ -657,6 +660,126 @@ def transfer():
     return jsonify(ok=bool(items), count=len(items), problems=problems,
                    error=None if items else "Nothing could be " + ("copied." if kind == "copy" else "moved.")), \
         (200 if items else 400)
+
+
+# ---- Potato: shrinking videos (worker.py does the work, one video at a time) ----
+
+def videos_in(path: Path, marks: dict) -> list[tuple[str, int]]:
+    """(relative path, size) of a video file, or of every video in a folder and below.
+    Leaves out hidden items, links and anything in the trash."""
+    if path.is_symlink():
+        return []
+    if path.is_file():
+        return [(relative(path), path.stat().st_size)] if media.is_video(path) else []
+    found = []
+    for dirpath, dirnames, filenames in os.walk(path):  # doesn't follow links
+        base = Path(dirpath)
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not (base / d).is_symlink()
+                             and relative(base / d) not in marks)
+        for name in sorted(filenames):
+            file = base / name
+            if name.startswith(".") or file.is_symlink() or not media.is_video(file):
+                continue
+            rel = relative(file)
+            if rel in marks:
+                continue
+            try:
+                found.append((rel, file.stat().st_size))
+            except OSError:
+                continue
+    return found
+
+
+def potato_selection() -> tuple[list[tuple[str, int]], int, str | None]:
+    """Videos in the chosen items (path, repeated) that can be shrunk, how many can't be because
+    their folder is read-only, and a reason nothing can be done at all (or None)."""
+    problem = media.work_ready() or (READ_ONLY_MESSAGE if read_only() else None)
+    marks = db.active_marks()
+    videos, seen = [], set()
+    for rel_in in request.values.getlist("path"):
+        try:
+            _, path = item_at(rel_in)
+        except (ValueError, OSError):
+            continue
+        if mark_for(relative(path), marks):
+            continue
+        for rel, size in videos_in(path, marks):
+            if rel not in seen:
+                seen.add(rel)
+                videos.append((rel, size))
+    writable: dict[str, bool] = {}
+    ok, blocked = [], 0
+    for rel, size in videos:
+        folder = posixpath.dirname(rel)
+        if folder not in writable:
+            writable[folder] = can_write(safe_path(folder))
+        if writable[folder]:
+            ok.append((rel, size))
+        else:
+            blocked += 1
+    return ok, blocked, problem
+
+
+@app.route("/potato/preview")
+def potato_preview():
+    """How many videos the chosen items hold, for the potato dialog."""
+    videos, blocked, problem = potato_selection()
+    total = sum(size for _, size in videos)
+    return jsonify(ok=True, count=len(videos), size=total, size_h=human_size(total), blocked=blocked,
+                   problem=problem, defaults=media.DEFAULTS)
+
+
+@app.route("/potato", methods=["POST"])
+def potato_start():
+    """Queue the videos in the chosen items for shrinking with the dialog's options."""
+    try:
+        opts = media.parse_options(request.form)
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    videos, blocked, problem = potato_selection()
+    if problem:
+        return jsonify(ok=False, error=problem), 409
+    if not videos:
+        return jsonify(ok=False, error="There are no videos here that can be shrunk."
+                       + (" Their folders are read-only." if blocked else "")), 400
+    added = db.add_shrinks(videos, json.dumps(opts))
+    note(f"potato: queued {added} video{'' if added == 1 else 's'} ({media.describe(opts)})"
+         + (f"; {len(videos) - added} already queued" if added < len(videos) else ""))
+    return jsonify(ok=True, count=added, already=len(videos) - added, blocked=blocked)
+
+
+@app.route("/potato/jobs")
+def potato_jobs():
+    """The potato queue: waiting and running videos, and ones finished in the last day."""
+    items = [{
+        "id": r["id"], "name": posixpath.basename(r["src"]), "folder": posixpath.dirname(r["src"]),
+        "src": r["src"], "status": r["status"], "stage": r["stage"] or "", "progress": r["progress"],
+        "speed": r["speed"] or "", "src_size": r["src_size"], "new_size": r["new_size"] or 0,
+        "src_size_h": human_size(r["src_size"]), "new_size_h": human_size(r["new_size"]) if r["new_size"] else "",
+        "options": media.describe(media.parse_options(json.loads(r["options"]))), "note": r["note"] or "",
+        "started_at": r["started_at"] or 0, "finished_at": r["finished_at"] or 0,
+    } for r in db.shrinks_view()]
+    return jsonify(ok=True, now=int(time.time()), items=items, work_problem=media.work_ready())
+
+
+@app.route("/potato/cancel", methods=["POST"])
+def potato_cancel():
+    """Cancel one video (id) or the whole queue (all=1)."""
+    if request.form.get("all") == "1":
+        count = db.cancel_shrinks()
+        note(f"potato: cancelled everything ({count})")
+    else:
+        shrink_id = request.form.get("id", "")
+        count = db.cancel_shrinks(int(shrink_id)) if shrink_id.isdigit() else 0
+        if count:
+            note(f"potato: cancel requested for {shrink_id}")
+    return jsonify(ok=count > 0, count=count), (200 if count else 409)
+
+
+@app.route("/potato/clear", methods=["POST"])
+def potato_clear():
+    """Forget finished videos in the potato list."""
+    return jsonify(ok=True, count=db.clear_shrinks())
 
 
 @app.route("/jobs")

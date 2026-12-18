@@ -49,6 +49,25 @@ CREATE TABLE IF NOT EXISTS jobs (
     note TEXT                        -- how it went, or why it failed
 );
 -- Options saved from the Options dialog (see settings.py).
+-- Potato: videos to shrink. The web app queues them; worker.py does them one at a time.
+CREATE TABLE IF NOT EXISTS shrinks (
+    id INTEGER PRIMARY KEY,
+    src TEXT NOT NULL,               -- video, relative to DATA_ROOT
+    options TEXT NOT NULL,           -- JSON: codec, quality, height, audio, skip_same
+    status TEXT NOT NULL DEFAULT 'pending',   -- pending | running | cancelling | done | skipped | failed | cancelled
+    stage TEXT,                      -- while running: copying | encoding | checking | replacing
+    progress REAL NOT NULL DEFAULT 0,          -- 0 to 1 within the stage
+    speed TEXT,                      -- while encoding, e.g. "1.4x"
+    src_size INTEGER NOT NULL DEFAULT 0,
+    new_size INTEGER,
+    dest TEXT,                       -- the new file, relative to DATA_ROOT
+    old TEXT,                        -- what the original is renamed to while swapping (name.old)
+    temp TEXT,                       -- the new file's temporary name next to the original
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER,
+    note TEXT
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -142,7 +161,8 @@ def data_version() -> tuple:
     with connect() as conn:
         marks = conn.execute("SELECT COUNT(*), MAX(marked_at), MAX(finished_at) FROM marks").fetchone()
         jobs = conn.execute("SELECT MAX(finished_at) FROM jobs").fetchone()
-    return (*marks, *jobs)
+        shrinks = conn.execute("SELECT MAX(finished_at) FROM shrinks WHERE status = 'done'").fetchone()
+    return (*marks, *jobs, *shrinks)
 
 
 def read_settings() -> dict[str, str]:
@@ -227,6 +247,55 @@ def cancel_job(job_id: int) -> bool:
             return True
         cur = conn.execute("UPDATE jobs SET status = 'cancelling' WHERE id = ? AND status = 'running'", (job_id,))
         return cur.rowcount > 0
+
+
+SHRINK_ACTIVE = ("pending", "running", "cancelling")
+
+
+def add_shrinks(paths: list[tuple[str, int]], options: str) -> int:
+    """Queue each (relative path, size) for shrinking, unless it's already waiting or under way."""
+    now = int(time.time())
+    added = 0
+    with connect() as conn:
+        for rel, size in paths:
+            busy = conn.execute(
+                f"SELECT 1 FROM shrinks WHERE src = ? AND status IN ({','.join('?' * len(SHRINK_ACTIVE))})",
+                (rel, *SHRINK_ACTIVE)).fetchone()
+            if not busy:
+                conn.execute("INSERT INTO shrinks (src, options, src_size, created_at) VALUES (?, ?, ?, ?)",
+                             (rel, options, size, now))
+                added += 1
+    return added
+
+
+def shrinks_view(recent_seconds: int = 86400) -> list[sqlite3.Row]:
+    """Shrinks waiting or under way, and ones that finished recently: the running one first, then
+    the waiting ones in order, then the finished ones, newest first."""
+    with connect() as conn:
+        return conn.execute(
+            f"""SELECT * FROM shrinks WHERE status IN ({','.join('?' * len(SHRINK_ACTIVE))}) OR finished_at >= ?
+                ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'cancelling' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+                         CASE WHEN status = 'pending' THEN id ELSE -COALESCE(finished_at, 0) END, id DESC""",
+            (*SHRINK_ACTIVE, int(time.time()) - recent_seconds),
+        ).fetchall()
+
+
+def cancel_shrinks(shrink_id: int | None = None) -> int:
+    """Cancel one shrink, or every one (None): waiting ones at once, the running one via the worker."""
+    now = int(time.time())
+    one, args = ("AND id = ?", (shrink_id,)) if shrink_id is not None else ("", ())
+    with connect() as conn:
+        n = conn.execute(f"UPDATE shrinks SET status = 'cancelled', finished_at = ?, note = 'Cancelled.' "
+                         f"WHERE status = 'pending' {one}", (now, *args)).rowcount
+        n += conn.execute(f"UPDATE shrinks SET status = 'cancelling' WHERE status = 'running' {one}", args).rowcount
+    return n
+
+
+def clear_shrinks() -> int:
+    """Forget finished shrinks (the list in the potato dialog)."""
+    with connect() as conn:
+        return conn.execute(f"DELETE FROM shrinks WHERE status NOT IN ({','.join('?' * len(SHRINK_ACTIVE))})",
+                            SHRINK_ACTIVE).rowcount
 
 
 def rename_marks(old: str, new: str, conn: sqlite3.Connection) -> None:
