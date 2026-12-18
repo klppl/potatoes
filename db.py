@@ -137,6 +137,14 @@ def reschedule(delay: int) -> int:
         return cur.rowcount
 
 
+def data_version() -> tuple:
+    """Changes whenever potato deletes, restores, copies or moves something (for cached folder sizes)."""
+    with connect() as conn:
+        marks = conn.execute("SELECT COUNT(*), MAX(marked_at), MAX(finished_at) FROM marks").fetchone()
+        jobs = conn.execute("SELECT MAX(finished_at) FROM jobs").fetchone()
+    return (*marks, *jobs)
+
+
 def read_settings() -> dict[str, str]:
     with connect() as conn:
         return {row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM settings")}

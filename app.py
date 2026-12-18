@@ -191,7 +191,7 @@ def asset_version():
 
 
 # Not logged: assets, and what the Log page and trash list fetch while they're open.
-QUIET_GETS = ("/log/data", "/trash", "/jobs", "/folders")
+QUIET_GETS = ("/log/data", "/trash", "/jobs", "/folders", "/sizes")
 
 
 @app.after_request
@@ -497,6 +497,66 @@ def folders():
     parts = Path(rel).parts if rel else ()
     crumbs = [{"name": "Home", "path": ""}] + [{"name": p, "path": "/".join(parts[:i + 1])} for i, p in enumerate(parts)]
     return jsonify(ok=True, path=rel, crumbs=crumbs, folders=subfolders, writable=can_write(directory))
+
+
+# Folder sizes, counted only when asked for (sorting by size): it reads every file's details, which
+# takes seconds on a big library and can wake sleeping disks. Kept for SIZE_TTL seconds, or until a
+# delete, copy or move changes the data (db.data_version).
+SIZE_TTL = 600
+size_cache: dict[str, tuple[float, tuple, int]] = {}
+size_lock = threading.Lock()  # one count at a time; a second request for the same folder waits and reuses it
+
+
+def folder_size(path: Path, marks: dict) -> int:
+    """Bytes in a folder and everything below it, leaving out items marked for deletion. Links are not followed."""
+    total = 0
+    try:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                try:
+                    if marks and relative(Path(entry.path)) in marks:
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        total += folder_size(Path(entry.path), marks)
+                    else:
+                        total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return total
+
+
+@app.route("/sizes")
+def sizes():
+    """Sizes of the folders in a folder, keyed by relative path, for sorting by size."""
+    try:
+        directory = safe_path(request.args.get("path", ""))
+        if not directory.is_dir():
+            raise ValueError("Not a folder")
+    except (ValueError, OSError):
+        return jsonify(ok=False, error="That folder doesn't exist."), 400
+    marks = db.active_marks()
+    version = db.data_version()
+    result = {}
+    with size_lock:
+        now = time.time()
+        for path in directory.iterdir():
+            try:
+                if path.is_symlink() or not path.is_dir():
+                    continue
+            except OSError:
+                continue
+            rel = relative(path)
+            cached = size_cache.get(rel)
+            if cached and now - cached[0] < SIZE_TTL and cached[1] == version:
+                result[rel] = cached[2]
+            else:
+                result[rel] = folder_size(path, marks)
+                size_cache[rel] = (now, version, result[rel])
+        if len(size_cache) > 5000:
+            size_cache.clear()
+    return jsonify(ok=True, sizes=result)
 
 
 @app.route("/transfer", methods=["POST"])

@@ -355,7 +355,7 @@
       current = row;
       const dir = row.dataset.dir === '1', deleted = row.dataset.deleted === '1', own = row.dataset.ownMark === '1';
       $('#sheet-name').textContent = row.dataset.name;
-      $('#sheet-meta').textContent = (dir ? 'Folder' : row.dataset.sizeH) + ' · ' + dateText(row);
+      $('#sheet-meta').textContent = (dir ? 'Folder' + (row.dataset.sizeH ? ' · ' + row.dataset.sizeH : '') : row.dataset.sizeH) + ' · ' + dateText(row);
       const icon = $('#sheet-icon');
       icon.className = 'ficon k-' + row.dataset.kind;
       icon.querySelector('use').setAttribute('href', '#i-' + row.dataset.kind);
@@ -433,6 +433,36 @@
       }[key];
       rows.sort((a, b) => (b.dataset.dir - a.dataset.dir) || by(a, b)).forEach((r) => list.append(r));
       try { localStorage.setItem('potato.sort', key); } catch {}
+      if (key === 'size') loadSizes();
+    };
+    // Folder sizes: counted on the server only when sorting by size (it reads the whole tree).
+    let sizesState = 'none';
+    const showFolderSize = (row, text) => {
+      row.querySelector('.m-size').textContent = text ? 'Folder · ' + text : 'Folder';
+      row.querySelector('.cols.size').textContent = text || '—';
+    };
+    const loadSizes = async () => {
+      const dirs = rows.filter((r) => r.dataset.dir === '1');
+      if (sizesState !== 'none' || !dirs.length) return;
+      sizesState = 'loading';
+      dirs.forEach((r) => showFolderSize(r, 'Counting…'));
+      try {
+        const res = await fetch({{ url_for('sizes') | tojson }} + '?path=' + encodeURIComponent(CURRENT), { headers: XHR });
+        if (res.status === 401) { location.reload(); return; }
+        const data = await res.json();
+        if (!data.ok) throw new Error();
+        dirs.forEach((r) => {
+          const n = data.sizes[r.dataset.rel];
+          if (n === undefined) { showFolderSize(r, ''); return; }  // a link to a folder: not counted
+          r.dataset.size = n; r.dataset.sizeH = humanSize(n); showFolderSize(r, r.dataset.sizeH);
+        });
+        sizesState = 'done';
+        if (sort.value === 'size') applySort();
+      } catch {
+        dirs.forEach((r) => showFolderSize(r, ''));
+        sizesState = 'none';
+        toast('Couldn’t count the folder sizes.', 'error');
+      }
     };
     try { sort.value = localStorage.getItem('potato.sort') || 'name'; } catch {}
     applySort();

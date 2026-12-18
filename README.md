@@ -64,6 +64,11 @@ Delete now and Delete all now. Delete now only makes the item due; the worker st
 deleting, with the same checks, within a few seconds.
 Filters also has a switch for hidden files (names starting with a dot).
 
+Sorting by Largest also counts each folder's size (everything inside it, leaving out items in
+the trash). That reads the whole folder tree, which takes a few seconds on a big library and can
+wake sleeping disks, so it only happens when you pick Largest. Counts are kept for 10 minutes,
+or until potato deletes, restores, copies or moves something.
+
 ## Copy and move
 
 Tap the Select button (next to Filters), pick files and folders, then Copy, Move or
