@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Container version="2">
+  <Name>potato</Name>
+  <Repository>ghcr.io/stlxiii/potato:latest</Repository>
+  <Registry>https://github.com/stlxiii/potato/pkgs/container/potato</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/stlxiii/potato/issues</Support>
+  <Project>https://github.com/stlxiii/potato</Project>
+  <ReadMe>https://github.com/stlxiii/potato#readme</ReadMe>
+  <Overview>Save disk space by shrinking the videos you want to keep but don't need in top quality. Potato re-encodes them to x265 or AV1 in the background, often to half the size or less, and puts the originals in a trash that empties on its own after a few hours.
+
+You use it from a web browser, and it's built for phones and tablets. Shrink one video or a whole folder. Potato uses an Intel, AMD or NVIDIA graphics chip if it can, and replaces an original only after checking the new file. It's also a simple file manager: browse, upload, copy, move and delete, with a trash you can restore from.
+
+NVIDIA: install the Nvidia Driver plugin, add --runtime=nvidia to Extra Parameters and a variable NVIDIA_VISIBLE_DEVICES set to all.</Overview>
+  <Category>MediaApp:Video Tools:Utilities</Category>
+  <ExtraSearchTerms>transcode transcoder compress shrink reencode convert video hevc h265 x265 av1 ffmpeg file manager</ExtraSearchTerms>
+  <License>MIT</License>
+  <WebUI>http://[IP]:[PORT:5000]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/stlxiii/potato/main/unraid/potato.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/stlxiii/potato/main/unraid/icon.png</Icon>
+  <ExtraParams>--restart unless-stopped</ExtraParams>
+  <Config Name="Password" Target="POTATO_PASSWORD" Default="" Mode="" Description="Choose the password you'll sign in with. Potato stays locked without one." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Media" Target="/data/Media" Default="" Mode="rw" Description="A share with your videos, such as /mnt/user/media. Fill in at least one of Media, Movies and TV, and leave the others empty. Use folders that already exist. Keep Read/Write (under Edit) for potato to be able to shrink videos there." Type="Path" Display="always" Required="false" Mask="false"/>
+  <Config Name="Movies" Target="/data/Movies" Default="" Mode="rw" Description="Optional. If your movies have their own share, such as /mnt/user/Movies." Type="Path" Display="always" Required="false" Mask="false"/>
+  <Config Name="TV" Target="/data/TV" Default="" Mode="rw" Description="Optional. If your TV shows have their own share, such as /mnt/user/TV." Type="Path" Display="always" Required="false" Mask="false"/>
+  <Config Name="Work folder" Target="/work" Default="" Mode="rw" Description="Where potato encodes videos: a folder on a fast pool (an SSD), such as /mnt/cache/potato-work. Use your own pool's name if it isn't cache. It needs free space of about twice the size of the biggest video you shrink." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Graphics" Target="/dev/dri" Default="/dev/dri" Mode="" Description="Intel or AMD graphics, for much faster shrinking. If your server has neither, tap Remove, because potato can't start with a device that doesn't exist." Type="Device" Display="always" Required="false" Mask="false">/dev/dri</Config>
+  <Config Name="Web UI" Target="5000" Default="8383" Mode="tcp" Description="The port you open potato on. Any free port works." Type="Port" Display="always" Required="true" Mask="false">8383</Config>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/potato" Mode="rw" Description="Potato's database and settings." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/potato</Config>
+</Container>

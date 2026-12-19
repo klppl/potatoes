@@ -1,3 +1,5 @@
+<img src="unraid/icon.png" alt="" width="96">
+
 # potato
 
 **Save disk space by shrinking the videos you want to keep but don't need in top quality.**
@@ -30,14 +32,18 @@ Once potato is listed:
 1. In Unraid, open the **Apps** tab and search for **potato**.
 2. Tap **Install**. In the form:
    - **Password:** choose the password you'll use to sign in.
-   - **Media folders:** point them at the shares that hold your videos (for example
-     `/mnt/user/Movies`). Potato can only shrink videos in folders it can write to, so leave
-     **Access Mode** on Read/Write for those folders.
-   - **Work folder:** a folder on your cache pool (an SSD), for example `/mnt/cache/potato-work`.
-     Potato encodes videos there. It needs free space of about twice the size of the biggest
-     video you shrink.
+   - **Media**, **Movies** and **TV:** the shares that hold your videos, for example
+     `/mnt/user/media`, or `/mnt/user/Movies` and `/mnt/user/TV`. Fill in at least one and leave
+     the others empty. Use folders that already exist, because Unraid creates the ones that don't.
+     Potato can only shrink videos in folders it can write to, so leave **Access Mode** (under
+     **Edit**) on Read/Write.
+   - **Work folder:** a folder on a fast pool (an SSD), for example `/mnt/cache/potato-work`. If
+     your pool isn't called `cache`, use its name instead. Potato encodes videos there. It needs
+     free space of about twice the size of the biggest video you shrink.
    - **Graphics:** leave `/dev/dri` in place if your server has Intel or AMD graphics (most Intel
-     CPUs have it built in). For NVIDIA, see "Use your graphics chip" below.
+     CPUs have it built in). If it has neither, tap **Remove** next to it, or potato won't start.
+     For NVIDIA, see "Use your graphics chip" below.
+   - **Web UI:** the port for potato's page. Change `8383` if something else uses it.
 3. Tap **Apply**, then open potato from the Docker tab (its icon → **WebUI**) and sign in.
 
 ### Add it by hand
@@ -270,3 +276,10 @@ published name.
   folder with tiny real videos, pictures and subtitles (`reset` starts it over). Both read your
   folders from `dev/dev.env`: copy `dev/dev.env.example` to `dev/dev.env` and set them there.
   git ignores `dev.env`, so your paths stay on your machine.
+- `unraid/potato.xml` is the template for Unraid's Apps tab, `unraid/icon.svg` the icon (`icon.png`
+  is made from it, 512 × 512), and `ca_profile.xml` the page about this repository in Apps.
+
+## License
+
+Potato is free to use, change and share under the [MIT License](LICENSE). The Docker image also
+contains other software, such as ffmpeg, with licenses of its own.

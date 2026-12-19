@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommunityApplications>
+  <Profile>Home of potato, which saves disk space by shrinking the videos you want to keep but don't need in top quality. For help or to report a problem, open an issue on GitHub.</Profile>
+  <Icon>https://raw.githubusercontent.com/stlxiii/potato/main/unraid/icon.png</Icon>
+  <WebPage>https://github.com/stlxiii/potato</WebPage>
+</CommunityApplications>
