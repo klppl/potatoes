@@ -79,7 +79,7 @@ select { height: 44px; padding: 0 34px 0 14px; border-radius: 12px; border: 1px 
   background: none; border: 0; width: 100%; height: 100%; -webkit-tap-highlight-color: transparent; }
 /* A folder's link covers its whole row, under the buttons. */
 a.row-main::after { content: ""; position: absolute; inset: 0; }
-.acts a, .acts button { position: relative; z-index: 1; }
+.acts button { position: relative; z-index: 1; }
 .row:hover { background: var(--surface-2); }
 .ficon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; flex: none;
   color: var(--kc); background: color-mix(in srgb, var(--kc) 14%, transparent); }
@@ -100,7 +100,7 @@ a.row-main::after { content: ""; position: absolute; inset: 0; }
   .cols { display: block; color: var(--muted); font-size: .875rem; padding: 0 8px; white-space: nowrap; }
   .cols.size { text-align: right; }
   .meta { display: none; }
-  .acts { width: 150px; justify-content: flex-end; }
+  .acts { width: 104px; justify-content: flex-end; }
   .acts .wide { display: inline-flex; }
 }
 .empty { padding: 48px 16px; text-align: center; color: var(--muted); }

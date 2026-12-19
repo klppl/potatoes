@@ -23,10 +23,8 @@
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-7 9 7v8a2 2 0 0 1-2 2h-4v-6H9v6H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></symbol>
-    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12M6 10l6 6 6-6M4 20h16"/></symbol>
     <symbol id="i-plus-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
-    <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M14 17l5-5-5-5M19 12H8"/></symbol>
     <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7"/></symbol>
@@ -110,8 +108,7 @@
           data-kind="{{ item.kind }}" data-size="{{ item.size }}" data-size-h="{{ item.size_h }}" data-mtime="{{ item.mtime }}"
           data-hidden="{{ 1 if item.hidden else 0 }}" data-deleted="{{ 1 if item.deleted else 0 }}" data-own-mark="{{ 1 if item.own_mark else 0 }}"
           data-removable="{{ 1 if item.removable else 0 }}" data-shrinkable="{{ 1 if item.shrinkable else 0 }}" data-mounted="{{ 1 if item.mounted else 0 }}"
-          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"
-          {% if not item.is_dir %}data-open-url="{{ url_for('download', path=item.rel, inline=1) }}" data-download-url="{{ url_for('download', path=item.rel) }}"{% endif %}>
+          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}">
         {% if item.is_dir %}
         <a class="row-main" href="{{ url_for('index', path=item.rel) }}">
         {% else %}
@@ -128,11 +125,6 @@
         <span class="cols size">{{ (item.size_h or '—') if item.is_dir else item.size_h }}</span>
         <span class="cols"><time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
         <span class="acts">
-          {% if not item.is_dir %}
-          <a class="btn icon wide" href="{{ url_for('download', path=item.rel) }}" title="Download" aria-label="Download {{ item.name }}"><svg class="i"><use href="#i-download"/></svg></a>
-          {% else %}
-          <span class="btn icon wide" aria-hidden="true"></span>
-          {% endif %}
           {% if item.own_mark %}
           <button class="btn icon wide" type="button" data-action="restore" title="Restore" aria-label="Restore {{ item.name }}"><svg class="i"><use href="#i-restore"/></svg></button>
           {% elif not item.deleted and not read_only and (item.is_dir or item.kind == 'video') %}
@@ -160,8 +152,6 @@
         <div style="min-width:0"><h2 id="sheet-name"></h2><p id="sheet-meta"></p></div>
       </div>
       <div class="stack">
-        <a class="btn" id="sheet-open" href="#" target="_blank" rel="noopener"><svg class="i"><use href="#i-open"/></svg>Open</a>
-        <a class="btn" id="sheet-download" href="#"><svg class="i"><use href="#i-download"/></svg>Download</a>
         <button class="btn" type="button" id="sheet-copy"><svg class="i"><use href="#i-copy"/></svg>Copy to…</button>
         <button class="btn" type="button" id="sheet-move"><svg class="i"><use href="#i-move"/></svg>Move to…</button>
         <button class="btn" type="button" id="sheet-potato"><svg class="i"><use href="#i-potato"/></svg>Potato: shrink…</button>
@@ -479,8 +469,6 @@
       const icon = $('#sheet-icon');
       icon.className = 'ficon k-' + row.dataset.kind;
       icon.querySelector('use').setAttribute('href', '#i-' + row.dataset.kind);
-      $('#sheet-open').hidden = dir || row.dataset.kind === 'archive'; $('#sheet-download').hidden = dir;
-      if (!dir) { $('#sheet-open').href = row.dataset.openUrl; $('#sheet-download').href = row.dataset.downloadUrl; }
       $('#sheet-delete').hidden = deleted || READ_ONLY;
       $('#sheet-copy').hidden = deleted || READ_ONLY; $('#sheet-move').hidden = deleted || READ_ONLY;
       $('#sheet-potato').hidden = deleted || READ_ONLY || !(dir || row.dataset.kind === 'video');
@@ -490,8 +478,9 @@
       $('#sheet-potato').disabled = !shrinkable;
       let why = '';
       if (deleted) why = purgeText(row) + (own ? '' : '. Restore that folder to get it back.');
-      else if (!READ_ONLY && row.dataset.mounted === '1') why = 'A mounted folder can’t be moved or deleted.' + (shrinkable ? '' : ' It’s read-only, so its videos can’t be shrunk.');
-      else if (!READ_ONLY && !removable) why = 'Read-only: this can’t be moved' + (shrinkable || $('#sheet-potato').hidden ? ' or deleted.' : ', shrunk or deleted.');
+      else if (READ_ONLY) why = 'Read-only mode is on, so nothing can be changed.';
+      else if (row.dataset.mounted === '1') why = 'A mounted folder can’t be moved or deleted.' + (shrinkable ? '' : ' It’s read-only, so its videos can’t be shrunk.');
+      else if (!removable) why = 'Read-only: this can’t be moved' + (shrinkable || $('#sheet-potato').hidden ? ' or deleted.' : ', shrunk or deleted.');
       const note = $('#sheet-note');
       note.hidden = !why;
       note.textContent = why;
@@ -503,8 +492,6 @@
     $('#sheet-move').addEventListener('click', () => { sheet.close(); openPicker('move', [current]); });
     $('#sheet-potato').addEventListener('click', () => { sheet.close(); openPotato([current]); });
     $('#sheet-restore').addEventListener('click', () => { sheet.close(); restore(current); });
-    $('#sheet-open').addEventListener('click', () => sheet.close());
-    $('#sheet-download').addEventListener('click', () => sheet.close());
     list.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;

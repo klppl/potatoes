@@ -213,8 +213,8 @@ Other variables:
 - **Select** (next to Filters) lets you pick several items to copy, move, delete or shrink
   together. Copies and moves run in the background with a progress card. Nothing is ever
   overwritten: if a name is taken, the new item gets a number, as in `file (1).txt`.
-- **The ⋯ button** on a file or folder opens everything you can do with it: open, download, copy, move,
-  shrink or delete. For a video, its format is at the bottom: length, codec, resolution, audio and
+- **The ⋯ button** on a file or folder opens everything you can do with it: copy, move, shrink or
+  delete. For a video, its format is at the bottom: length, codec, resolution, audio and
   subtitles.
 - If the main page would show nothing but one mounted folder, potato opens that folder instead.
 - **Upload** and **New folder** appear in folders potato can write to.

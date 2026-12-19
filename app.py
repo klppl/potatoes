@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
 
-from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, flash, jsonify, redirect, render_template, request, session, url_for
 
 import db
 import hardware
@@ -409,18 +409,6 @@ def index():
                                potato_active=any(s["status"] in db.SHRINK_ACTIVE for s in db.shrinks_view(0)))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")
-        return redirect(url_for("index"))
-
-
-@app.route("/download")
-def download():
-    try:
-        path = safe_path(request.args.get("path", ""))
-        if not path.is_file():
-            raise ValueError("Not a file")
-        return send_file(path, as_attachment=request.args.get("inline") != "1")
-    except (ValueError, OSError):
-        flash("File not found.", "error")
         return redirect(url_for("index"))
 
 
