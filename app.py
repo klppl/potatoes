@@ -1,25 +1,51 @@
+import hashlib
 import hmac
+import io
 import os
 import posixpath
 import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from flask import Flask, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Request, flash, g, jsonify, redirect, render_template, request, session, url_for
 
 import db
 import hardware
 import media
 import presets
 import settings
+import volumes
+
+
+class Discard(io.BytesIO):
+    """Takes a file nobody asked for, and keeps nothing."""
+
+    def write(self, data) -> int:
+        return len(data)
+
+
+class PotatoRequest(Request):
+    """Uploads wait in the folder upload() picks (g.spool), not in the container's own /tmp: that is
+    Docker's disk, which every container shares. Files sent anywhere else are thrown away."""
+
+    def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
+        if not g.get("spool"):
+            return Discard()
+        file = tempfile.TemporaryFile("w+b", dir=g.spool)  # has no name, and is gone once closed
+        g.spooled.append(file)
+        return file
+
 
 app = Flask(__name__)
+app.request_class = PotatoRequest
 
 
 def load_secret_key() -> str:
@@ -60,6 +86,8 @@ app.config.update(
     SESSION_COOKIE_NAME="potato_dev_session" if DEV else "potato_session",  # other apps on the same host must not share the cookie
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_HTTPONLY=True,
+    MAX_CONTENT_LENGTH=2 * 1024 * 1024,   # everything but /upload, which checks the free space instead
+    MAX_FORM_MEMORY_SIZE=2 * 1024 * 1024,
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
 )
 PASSWORD = os.environ.get("POTATO_PASSWORD", "")
@@ -154,16 +182,23 @@ READ_ONLY_MESSAGE = "Read-only mode is on. Turn it off in Options to change file
 
 
 def save_new(upload, directory: Path, name: str) -> Path:
-    """Save an upload without ever replacing an existing file: "a.txt" becomes "a (1).txt"."""
+    """Save an upload without ever replacing an existing file: "a.txt" becomes "a (1).txt".
+    One that can't be finished (a full disk, say) is left for the worker to remove."""
     stem, suffix = posixpath.splitext(name)
     for n in range(1000):
         candidate = directory / (name if n == 0 else f"{stem} ({n}){suffix}")
         try:
-            with open(candidate, "xb") as out:  # "x": fails if the name is taken
-                shutil.copyfileobj(upload.stream, out, 1024 * 1024)
-            return candidate
+            out = open(candidate, "xb")  # "x": fails if the name is taken
         except FileExistsError:
             continue
+        try:
+            with out:
+                shutil.copyfileobj(upload.stream, out, 1024 * 1024)
+        except OSError:
+            st = candidate.stat()
+            db.mark(relative(candidate), False, st.st_size, int(st.st_mtime), 0)
+            raise
+        return candidate
     raise OSError("No free file name")
 
 
@@ -184,25 +219,19 @@ def can_write(directory: Path) -> bool:
         path = path.parent
 
 
-def mounts() -> set[str]:
-    """Every mount point in the container. Read once per page: asking about each folder is slow."""
-    with open("/proc/self/mountinfo", encoding="utf-8") as f:
-        # Spaces and such are written as octal, as in /data/My\040Movies.
-        return {re.sub(r"\\(\d{3})", lambda m: chr(int(m[1], 8)), line.split()[4]) for line in f}
-
-
 def on_read_only_mount(path: Path) -> bool:
     return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
 
 
 def can_remove(path: Path) -> bool:
     """Whether an item can be deleted or moved away: its folder is writable, and a folder is
-    writable itself and not a mounted volume. index() works this out the same way for a list."""
+    writable itself, not a mounted volume and has none inside. index() works this out the same way
+    for a list."""
     if not can_write(path.parent):
         return False
     if path.is_symlink() or not path.is_dir():
         return True
-    return os.access(path, os.W_OK) and str(path) not in mounts()
+    return os.access(path, os.W_OK) and not volumes.has_volume(path)
 
 
 def only_folder() -> str | None:
@@ -223,7 +252,12 @@ def only_folder() -> str | None:
 
 def note(message: str) -> None:
     """A line for the container log and the Log page (run.py keeps a copy)."""
-    print(message, flush=True)
+    print(db.one_line(message), flush=True)
+
+
+def whole_number(text: str | None) -> int | None:
+    """An id from a request, or None if it isn't a plain number that fits the database."""
+    return int(text) if text and len(text) <= 18 and text.isascii() and text.isdigit() else None
 
 
 def wants_json() -> bool:
@@ -256,7 +290,29 @@ def asset_version():
 
 
 # Not logged: assets, and what the Log page and trash list fetch while they're open.
-QUIET_GETS = ("/log/data", "/trash", "/jobs", "/folders", "/sizes", "/potato/jobs", "/potato/preview")
+QUIET_GETS = ("/log/data", "/upload/check", "/trash", "/jobs", "/folders", "/sizes", "/potato/jobs", "/potato/preview")
+
+
+@app.context_processor
+def script_nonce():
+    """Only scripts carrying this page's random value may run (see protect)."""
+    g.nonce = secrets.token_urlsafe(16)
+    return {"nonce": g.nonce}
+
+
+@app.after_request
+def protect(response):
+    """Tell the browser to run only potato's own scripts and never show potato inside another site."""
+    script = f"'nonce-{g.nonce}'" if g.get("nonce") else "'none'"
+    response.headers["Content-Security-Policy"] = (
+        f"default-src 'none'; script-src {script}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if request.endpoint != "static":
+        response.headers["Cache-Control"] = "private, no-cache"
+    return response
 
 
 @app.after_request
@@ -277,8 +333,39 @@ def session_length():
     app.permanent_session_lifetime = timedelta(days=settings.get("session_days"))
 
 
+def sign_in_id() -> str:
+    """How this device's sign-in is kept in the database: a hash, so the database can't be used to sign in."""
+    return hashlib.sha256(str(session.get("device", "")).encode()).hexdigest()
+
+
 def signed_in() -> bool:
-    return DEV or (bool(PASSWORD) and hmac.compare_digest(str(session.get("auth", "")).encode(), SIGN_IN.encode()))
+    """Whether the cookie was made with today's password and that device hasn't signed out."""
+    if DEV:
+        return True
+    return (bool(PASSWORD) and hmac.compare_digest(str(session.get("auth", "")).encode(), SIGN_IN.encode())
+            and "device" in session and db.sign_in_valid(sign_in_id(), settings.get("session_days") * 86400))
+
+
+def from_potato() -> bool:
+    """Whether a request that changes something comes from potato's own pages. Other sites can make a
+    browser send one along with its cookie, and so can other apps on the same server: to a browser
+    they're the same site, whatever their port."""
+    if wants_json():
+        return True  # browsers don't let another site add this header
+    origin = request.headers.get("Origin")
+    if origin is None:  # not a browser, or an old one
+        return request.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none")
+    hosts = {request.host, request.headers.get("Host", ""), request.headers.get("X-Forwarded-Host", "")}
+    return urlsplit(origin).netloc.lower() in {h.strip().lower() for h in hosts if h.strip()}
+
+
+@app.before_request
+def refuse_other_sites():
+    # Signing in needs no check: it takes the password.
+    if request.method in ("GET", "HEAD", "OPTIONS") or request.endpoint == "login" or from_potato():
+        return None
+    note(f"refused a request from another site: {request.headers.get('Origin', 'unknown')}")
+    return "This request didn't come from one of potato's own pages, so it was refused.\n", 403, {"Content-Type": "text/plain"}
 
 
 @app.before_request
@@ -298,8 +385,9 @@ def recent_failures(ip: str) -> list[float]:
 
 
 def safe_next(target: str) -> str:
-    # Only same-site paths, never "//host" or a full URL.
-    if target.startswith("/") and not target.startswith("//") and "\\" not in target:
+    # Only same-site paths, never "//host" or a full URL. Browsers drop tabs and line breaks from
+    # addresses, so "/<tab>/host" would become "//host".
+    if target.startswith("/") and not target.startswith("//") and not re.search(r"[\x00-\x1f\x7f\\]", target):
         return target
     return url_for("index")
 
@@ -330,6 +418,8 @@ def login():
             session.clear()
             session.permanent = True
             session["auth"] = SIGN_IN
+            session["device"] = secrets.token_urlsafe(32)
+            db.add_sign_in(sign_in_id())
             return redirect(next_url)
         else:
             note(f"wrong password: {ip}")
@@ -340,6 +430,8 @@ def login():
 
 @app.route("/logout", methods=["POST"])
 def logout():
+    if "device" in session:
+        db.end_sign_in(sign_in_id())  # a copy of the cookie stops working too
     session.clear()
     return redirect(url_for("login"))
 
@@ -365,7 +457,7 @@ def index():
         show_sizes = size_option["value"]
         # None: being counted in the background. Turned off, nothing is read from the disks for it.
         sizes = folder_sizes(directory) if show_sizes else {}
-        writable, mounted, locked = can_write(directory), mounts(), on_read_only_mount(directory)
+        writable, mounted, locked = can_write(directory), volumes.mounts(), on_read_only_mount(directory)
         read_mode = read_only()
         items = []
         for path in directory.iterdir():
@@ -375,7 +467,8 @@ def index():
                 # What can_remove() says, plus whether potato could work here. A folder only has to
                 # be off a read-only mount: folders inside it may differ, and the dialog says so.
                 is_mount = is_dir and str(path) in mounted
-                removable = writable and (not is_dir or path.is_symlink() or (not is_mount and os.access(path, os.W_OK)))
+                holds_volume = is_dir and not path.is_symlink() and volumes.has_volume(path, mounted)
+                removable = writable and (not is_dir or path.is_symlink() or (not holds_volume and os.access(path, os.W_OK)))
                 shrinkable = writable if not is_dir else not read_mode and not (on_read_only_mount(path) if is_mount else locked)
             except OSError:
                 continue
@@ -393,7 +486,7 @@ def index():
                 "is_dir": is_dir,
                 "removable": removable,
                 "shrinkable": shrinkable,
-                "mounted": is_mount,
+                "mounted": "self" if is_mount else "inside" if holds_volume else "",
                 "kind": "folder" if is_dir else kind_of(path),
                 "size": (sizes or {}).get(rel, 0) if is_dir else st.st_size,
                 "size_h": (human_size(sizes[rel]) if sizes and rel in sizes else "") if is_dir else human_size(st.st_size),
@@ -419,14 +512,61 @@ def index():
         return redirect(url_for("index"))
 
 
+# Uploads arrive in the work folder, or in the folder they're for when there isn't one, and are then
+# saved under their own name. Their full size is known up front, so one that won't fit is refused.
+UPLOAD_MARGIN = 2 * 1024**3
+uploading: dict[object, int] = {}   # uploads under way -> bytes
+uploading_lock = threading.Lock()
+
+
+def upload_folder(rel: str) -> Path:
+    directory = safe_path(rel)
+    if not directory.is_dir() or not can_write(directory):
+        raise ValueError("Files can't be added to this folder.")
+    return directory
+
+
+def upload_spool(directory: Path, size: int) -> Path:
+    """Where an upload of size bytes should arrive, or ValueError if it doesn't fit."""
+    spool = directory if media.work_ready() else media.WORK
+    with uploading_lock:
+        size += sum(uploading.values()) + UPLOAD_MARGIN
+    both = spool == directory or os.stat(spool).st_dev == os.stat(directory).st_dev
+    for place in {spool, directory}:
+        if shutil.disk_usage(place).free < (2 * size if both else size):
+            raise ValueError("There isn't enough room for this upload"
+                             + (" in the work folder." if place == media.WORK else "."))
+    return spool
+
+
+@app.route("/upload/check")
+def upload_check():
+    """Whether an upload of size bytes into path would be taken, asked before sending it."""
+    try:
+        size = whole_number(request.args.get("size"))
+        if size is None:
+            raise ValueError("Unknown size.")
+        upload_spool(upload_folder(request.args.get("path", "")), size)
+        return jsonify(ok=True)
+    except (ValueError, OSError) as exc:
+        return jsonify(ok=False, error=str(exc) if isinstance(exc, ValueError) else "Upload failed.")
+
+
 @app.route("/upload", methods=["POST"])
 def upload():
-    folder = request.form.get("path", "")
-    saved = 0
+    """Save uploaded files in path, which is in the address so it's known before the files are read."""
+    folder = request.args.get("path", "")
+    saved, ticket = 0, object()
+    g.spooled = []
     try:
-        directory = safe_path(folder)
-        if not directory.is_dir() or not can_write(directory):
-            raise ValueError("Not a writable folder")
+        directory = upload_folder(folder)
+        size = request.content_length
+        if size is None:
+            raise ValueError("Unknown size.")
+        g.spool = upload_spool(directory, size)
+        with uploading_lock:
+            uploading[ticket] = size
+        request.max_content_length = size + 1  # reading up to the limit counts as going over it
         for upload in request.files.getlist("files"):
             name = Path(upload.filename or "").name
             if name and name not in (".", ".."):
@@ -440,6 +580,11 @@ def upload():
     except (ValueError, OSError):
         flash("Upload failed.", "error")
         ok = False
+    finally:
+        for file in g.spooled:  # at once, also when the upload broke off: it frees the space
+            file.close()
+        with uploading_lock:
+            uploading.pop(ticket, None)
     if wants_json():
         return jsonify(ok=ok, saved=saved), (200 if ok else 400)
     return redirect(url_for("index", path=folder))
@@ -492,8 +637,8 @@ def delete():
         flash(f"{what} will be deleted in {delay_text()}. Until then you can restore "
               f"{'it' if len(marked) == 1 else 'them'} from the trash.", "success")
     if blocked:
-        flash("That item is read-only, so it can't be deleted." if len(paths) == 1
-              else f"{blocked} of the items are read-only, so they can't be deleted.", "error")
+        flash("That item is read-only or has a mounted volume inside, so it can't be deleted." if len(paths) == 1
+              else f"{blocked} of the items are read-only or have a mounted volume inside, so they can't be deleted.", "error")
     if failed or not paths:
         flash("Could not delete that item." if len(paths) <= 1 else f"Could not delete {failed} of the items.", "error")
     return redirect(url_for("index", path=back))
@@ -768,7 +913,7 @@ def transfer():
                 if parent == dest:
                     raise ValueError("it's already in that folder")
                 if not can_remove(path):
-                    raise ValueError("it's read-only, so it can't be moved")
+                    raise ValueError("it's read-only or has a mounted volume inside, so it can't be moved")
             items.append((rel, is_dir))
         except (ValueError, OSError) as exc:
             problems.append(f"“{posixpath.basename(rel_in)}”: {exc}")
@@ -895,8 +1040,8 @@ def potato_cancel():
         count = db.cancel_shrinks()
         note(f"potato: cancelled everything ({count})")
     else:
-        shrink_id = request.form.get("id", "")
-        count = db.cancel_shrinks(int(shrink_id)) if shrink_id.isdigit() else 0
+        shrink_id = whole_number(request.form.get("id"))
+        count = db.cancel_shrinks(shrink_id) if shrink_id is not None else 0
         if count:
             note(f"potato: cancel requested for {shrink_id}")
     return jsonify(ok=count > 0, count=count), (200 if count else 409)
@@ -957,8 +1102,8 @@ def jobs():
 
 @app.route("/jobs/cancel", methods=["POST"])
 def cancel_job():
-    job_id = request.form.get("id", "")
-    ok = job_id.isdigit() and db.cancel_job(int(job_id))
+    job_id = whole_number(request.form.get("id"))
+    ok = job_id is not None and db.cancel_job(job_id)
     if ok:
         note(f"cancel requested for job {job_id}")
     return jsonify(ok=ok), (200 if ok else 409)
@@ -1009,11 +1154,8 @@ def log_data():
     source = source if source in LOG_SOURCES else None
     limit = 200
 
-    def int_arg(name):
-        value = request.args.get(name, "")
-        return int(value) if value.isdigit() else None
-
-    rows = db.read_log(source, before=int_arg("before"), after=int_arg("after"), limit=limit)
+    rows = db.read_log(source, before=whole_number(request.args.get("before")),
+                       after=whole_number(request.args.get("after")), limit=limit)
     items = [{"id": r["id"], "ts": r["ts"], "source": r["source"], "level": r["level"], "line": r["line"]} for r in rows]
     return jsonify(ok=True, items=items, more=len(rows) == limit)
 

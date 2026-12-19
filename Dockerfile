@@ -19,9 +19,10 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
  && rm -rf /var/lib/apt/lists/*
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 
-RUN pip install --no-cache-dir flask gunicorn
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py db.py settings.py media.py presets.py hardware.py worker.py run.py check_delete_isolation.py ./
+COPY app.py db.py settings.py volumes.py media.py presets.py hardware.py worker.py run.py check_delete_isolation.py ./
 COPY templates templates
 COPY static static
 

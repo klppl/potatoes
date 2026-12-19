@@ -8,10 +8,12 @@ queues (see "Copy and move" below), and shrinks videos for potato (see "Potato" 
 import errno
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -22,6 +24,7 @@ import hardware
 import media
 import presets
 import settings
+import volumes
 
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
 POLL_SECONDS = int(os.environ.get("POTATO_WORKER_POLL_SECONDS", "5"))
@@ -53,7 +56,7 @@ def check_options() -> bool:
 
 
 def log(message: str) -> None:
-    print(f"[worker {datetime.now():%Y-%m-%d %H:%M:%S}] {message}", flush=True)
+    print(f"[worker {datetime.now():%Y-%m-%d %H:%M:%S}] {db.one_line(message)}", flush=True)
 
 
 def target_for(rel: str) -> Path:
@@ -77,6 +80,8 @@ def still_same(path: Path, row) -> str | None:
         st = path.stat()
         if st.st_size != row["size"] or int(st.st_mtime) != row["mtime"]:
             return "the file changed after it was marked"
+    elif volumes.has_volume(path):
+        return "it has a mounted volume inside"
     return None
 
 
@@ -305,6 +310,8 @@ def run_job(job) -> None:
                 raise ValueError("it's already in that folder")
             if not os.access(src.parent, os.W_OK):
                 raise ValueError("its folder is read-only, so the original can't be removed")
+            if src_is_dir and volumes.has_volume(src):
+                raise ValueError("it has a mounted volume inside")
         dest = free_name(folder, src.name, src_is_dir)
         dest_rel = dest.relative_to(ROOT).as_posix()
         with db.connect() as conn:
@@ -517,8 +524,7 @@ def percent_saved(before: int, after: int) -> str:
 def run_shrink(job) -> None:
     shrink_id, src_rel = job["id"], job["src"]
     progress = ShrinkProgress(shrink_id)
-    jobdir = media.WORK / f"potato-{shrink_id}"
-    temp = old = src = None
+    jobdir = temp = old = src = None
     swapped = False
     try:
         opts, min_saving = presets.from_job(job["options"])
@@ -554,7 +560,7 @@ def run_shrink(job) -> None:
             f"CPUs {settings.cpu_text(cpus) if cpus else 'all'}, "
             f"priority {settings.PRIORITIES[settings.get('shrink_priority')][0].lower()}")
 
-        jobdir.mkdir(exist_ok=True)
+        jobdir = Path(tempfile.mkdtemp(prefix=f"potato-{shrink_id}-", dir=media.WORK))  # always a new folder
         work_src = jobdir / ("source" + src.suffix.lower())
         progress.update("copying", 0, force=True)
         copy_file(src, work_src, lambda f: progress.update("copying", f))
@@ -644,17 +650,24 @@ def run_shrink(job) -> None:
     finally:
         if temp is not None and (temp.exists() or temp.is_symlink()):
             remove_partial(temp)
-        if jobdir.exists():
+        if jobdir is not None:
             shutil.rmtree(jobdir, ignore_errors=True)
         with RUNNING_LOCK:
             RUNNING.pop(shrink_id, None)
 
 
+def is_jobdir(path: Path) -> bool:
+    """Whether a folder in the work folder is one run_shrink() made: by its name and what's in it."""
+    return (re.fullmatch(r"potato-\d+(-\w+)?", path.name) is not None and is_real_dir(path)
+            and all(p.stem in ("source", "new") and not is_real_dir(p) for p in path.iterdir()))
+
+
 def recover_shrinks() -> None:
     """Shrinks cut short by a restart: finish a swap that was under way, or start over."""
     if media.work_ready() is None:
-        for leftover in media.WORK.glob("potato-*"):  # only potato's own folders in the work folder
-            shutil.rmtree(leftover, ignore_errors=True)
+        for leftover in media.WORK.glob("potato-*"):
+            if is_jobdir(leftover):  # nothing else in the work folder is potato's
+                shutil.rmtree(leftover, ignore_errors=True)
     with db.connect() as conn:
         jobs = conn.execute("SELECT * FROM shrinks WHERE status IN ('running', 'cancelling')").fetchall()
     for job in jobs:

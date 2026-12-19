@@ -43,7 +43,7 @@
     {% include "_savings.html" %}
   </main>
 
-  <script>
+  <script nonce="{{ nonce }}">
   (() => {
     const $ = (s) => document.querySelector(s);
     const DATA = {{ url_for('log_data') | tojson }};

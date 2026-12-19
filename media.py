@@ -16,6 +16,12 @@ MP4_AUDIO = {"aac", "mp3", "ac3", "eac3", "opus", "alac", "flac"}
 TEXT_SUBS = {"mov_text", "subrip", "srt", "ass", "ssa", "webvtt", "text"}
 
 
+# Only real video files are opened, and only from disk. ffmpeg also understands playlists, which can
+# point at other files, so a text file named .mkv could otherwise pull those in.
+SAFE_INPUT = ["-protocol_whitelist", "file", "-format_whitelist",
+              "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,asf,asf_o,mpeg,mpegts,mpegvideo,m4v,h264,hevc,flv,ogg,srt,ass"]
+
+
 def is_video(path: Path) -> bool:
     return path.suffix.lower() in VIDEO_EXTS
 
@@ -37,7 +43,7 @@ def output_name(name: str) -> str:
 
 def probe(path: Path, timeout: int = 120) -> dict:
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
+        ["ffprobe", "-v", "error", *SAFE_INPUT, "-print_format", "json", "-show_format", "-show_streams", str(path)],
         capture_output=True, text=True, timeout=timeout)
     if out.returncode != 0:
         raise ValueError("ffprobe couldn't read it: " + (out.stderr.strip().splitlines() or ["unknown error"])[-1])
@@ -164,7 +170,7 @@ def command(info: dict, src: Path, out: Path, opts: dict, hw: dict | None = None
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
     if hw and hw["api"] == "vaapi":
         cmd += ["-vaapi_device", hw["device"]]
-    cmd += ["-i", str(src), "-map", f"0:{video['index']}", "-map", "0:a?"]
+    cmd += [*SAFE_INPUT, "-i", str(src), "-map", f"0:{video['index']}", "-map", "0:a?"]
     streams = info.get("streams", [])
     # Subtitles: MP4 only takes text ones (as mov_text); MKV takes everything but mov_text (as SRT).
     subs = []
@@ -216,7 +222,7 @@ def command(info: dict, src: Path, out: Path, opts: dict, hw: dict | None = None
         cmd += ["-c:t", "copy"]
     cmd += ["-map_metadata", "0", "-map_chapters", "0", "-max_muxing_queue_size", "4096"]
     if mp4:
-        cmd += ["-movflags", "+faststart"]
+        cmd += ["-f", "mp4", "-movflags", "+faststart"]   # .m4v would get a format that can't hold x265
     cmd += ["-progress", "pipe:1", "-nostats", str(out)]
     return cmd
 

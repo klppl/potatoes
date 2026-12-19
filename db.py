@@ -72,6 +72,11 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+-- Devices that are signed in: a hash of the random value in each one's cookie.
+CREATE TABLE IF NOT EXISTS sign_ins (
+    id TEXT PRIMARY KEY,
+    seen INTEGER NOT NULL            -- last used, to within an hour
+);
 -- Running totals that outlive the lists above: created_at, saved_bytes, shrunk_count.
 CREATE TABLE IF NOT EXISTS stats (
     key TEXT PRIMARY KEY,
@@ -110,6 +115,35 @@ def connect() -> sqlite3.Connection:
         conn.executescript(STATS_START)
         _started = True
     return conn
+
+
+def one_line(text: str) -> str:
+    """Text for the log with line breaks and other control characters written out, so that an address
+    or a file name can't pass for a line of its own."""
+    return "".join(c if c.isprintable() or c == " " else repr(c)[1:-1] for c in text.replace("\u00a0", " "))
+
+
+def add_sign_in(key: str) -> None:
+    with connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO sign_ins (id, seen) VALUES (?, ?)", (key, int(time.time())))
+
+
+def sign_in_valid(key: str, max_age: float) -> bool:
+    """Whether a device is still signed in: it hasn't signed out, and was used in the last max_age seconds."""
+    now = int(time.time())
+    with connect() as conn:
+        row = conn.execute("SELECT seen FROM sign_ins WHERE id = ?", (key,)).fetchone()
+        if row is None or now - row["seen"] > max_age:
+            return False
+        if now - row["seen"] > 3600:
+            conn.execute("UPDATE sign_ins SET seen = ? WHERE id = ?", (now, key))
+            conn.execute("DELETE FROM sign_ins WHERE seen < ?", (now - int(max_age),))
+    return True
+
+
+def end_sign_in(key: str) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM sign_ins WHERE id = ?", (key,))
 
 
 def count_shrink(conn: sqlite3.Connection, shrink_id: int) -> None:

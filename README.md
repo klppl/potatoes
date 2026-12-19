@@ -219,7 +219,8 @@ Other variables:
   delete. For a video, its format is at the bottom: length, codec, resolution, audio and
   subtitles.
 - If the main page would show nothing but one mounted folder, potato opens that folder instead.
-- **Upload** and **New folder** appear in folders potato can write to.
+- **Upload** and **New folder** appear in folders potato can write to. An upload waits in the work
+  folder until it's complete, and is refused if there isn't enough room for it.
 - **The ruler button** at the top right turns sizes on and off for the whole app. They're off at
   first, because adding up folders on a big library takes a while and can wake sleeping disks. With
   sizes on, every file and folder shows its size, and you can sort by **Largest** once potato has
@@ -238,6 +239,17 @@ Other variables:
   smaller by the minimum saving, and only if the original hasn't changed in the meantime.
 - If potato restarts in the middle of a job, it cleans up the work folder and starts that video
   over.
+- A folder with another mounted volume inside can't be deleted or moved, so nothing reaches into
+  that volume by accident.
+
+## Security
+
+- There's one password, and anyone who has it can change everything in the folders you map. Map only
+  the folders potato needs.
+- potato uses plain HTTP. Don't open its port to the internet: from outside, use a VPN, or a reverse
+  proxy with HTTPS that passes on the `Host` or `X-Forwarded-Host` header. Behind a proxy, potato
+  sees every visitor as one address, so ten wrong passwords stop all new sign-ins for 15 minutes.
+- Signing out ends that device's sign-in for good. Changing the password signs every device out.
 
 ## Development
 
@@ -250,8 +262,9 @@ published name.
   PUID:PGID, and copies their output to the Log page.
   `check_delete_isolation.py` runs during the build and fails it if delete or move calls appear
   anywhere but `worker.py`.
-- `media.py` builds the ffmpeg commands, `presets.py` holds the presets, `hardware.py` finds
+- `volumes.py` knows which folders are mounted, `media.py` builds the ffmpeg commands, `presets.py` holds the presets, `hardware.py` finds
   graphics chips, `settings.py` holds the options, and `db.py` holds the SQLite database.
+- `requirements.txt` pins the exact Python packages: raise the versions there to update them.
 - `dev/run-dev.sh` runs a test copy, `potato-dev`, on port 8384 with no password
   (`POTATO_DEV=1`, which must never be set on a real install). `dev/mock-media.sh` fills a test
   folder with tiny real videos, pictures and subtitles (`reset` starts it over). Both read your

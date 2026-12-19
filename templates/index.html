@@ -46,8 +46,7 @@
         <h1>{{ breadcrumbs[-1].name if breadcrumbs else 'Files' }}</h1>
         {% if dev %}<span class="chip dev" title="Test copy: no password">Dev</span>{% endif %}
         {% if writable %}
-        <form id="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
-          <input type="hidden" name="path" value="{{ rel_path }}">
+        <form id="upload-form" method="post" action="{{ url_for('upload', path=rel_path) }}" enctype="multipart/form-data">
           <input id="file-input" class="sr" type="file" name="files" multiple>
           <label for="file-input" class="btn primary" title="Upload files"><svg class="i"><use href="#i-upload"/></svg><span class="label">Upload</span></label>
           <noscript><button class="btn" type="submit">Send</button></noscript>
@@ -56,7 +55,7 @@
         {% else %}
         {% if read_only %}<span class="chip ro" title="Turned on in Options">Read-only<span class="long"> mode</span></span>
         {% else %}<span class="chip" title="Files can't be added here">Read-only</span>{% endif %}
-        <form id="upload-form" hidden><input type="hidden" name="path" value=""><input id="file-input" type="file" hidden></form>
+        <form id="upload-form" hidden><input id="file-input" type="file" hidden></form>
         {% endif %}
         <button class="btn icon toggle" type="button" id="sizes-btn" title="{% if sizes_locked %}Sizes (set in the container settings){% else %}{{ 'Hide sizes' if show_sizes else 'Show sizes' }}{% endif %}" aria-label="Show sizes" aria-pressed="{{ 'true' if show_sizes else 'false' }}"{% if sizes_locked %} disabled{% endif %}><svg class="i"><use href="#i-size"/></svg></button>
         <a class="btn icon" href="{{ url_for('log_page') }}" title="Log" aria-label="Log"><svg class="i"><use href="#i-log"/></svg></a>
@@ -110,7 +109,7 @@
       <li class="row" data-name="{{ item.name }}" data-rel="{{ item.rel }}" data-dir="{{ 1 if item.is_dir else 0 }}"
           data-kind="{{ item.kind }}" data-size="{{ item.size }}" data-size-h="{{ item.size_h }}" data-mtime="{{ item.mtime }}"
           data-hidden="{{ 1 if item.hidden else 0 }}" data-deleted="{{ 1 if item.deleted else 0 }}" data-own-mark="{{ 1 if item.own_mark else 0 }}"
-          data-removable="{{ 1 if item.removable else 0 }}" data-shrinkable="{{ 1 if item.shrinkable else 0 }}" data-mounted="{{ 1 if item.mounted else 0 }}"
+          data-removable="{{ 1 if item.removable else 0 }}" data-shrinkable="{{ 1 if item.shrinkable else 0 }}" data-mounted="{{ item.mounted }}"
           data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}">
         {% if item.is_dir %}
         <a class="row-main" href="{{ url_for('index', path=item.rel) }}">
@@ -375,7 +374,7 @@
   </div>
   <div class="drop" aria-hidden="true">Drop files to upload here</div>
 
-  <script>
+  <script nonce="{{ nonce }}">
   (() => {
     const $ = (s, el = document) => el.querySelector(s);
     const DELAY_TEXT = {{ delay_text | tojson }};
@@ -482,7 +481,8 @@
       let why = '';
       if (deleted) why = purgeText(row) + (own ? '' : '. Restore that folder to get it back.');
       else if (READ_ONLY) why = 'Read-only mode is on, so nothing can be changed.';
-      else if (row.dataset.mounted === '1') why = 'A mounted folder can’t be moved or deleted.' + (shrinkable ? '' : ' It’s read-only, so its videos can’t be shrunk.');
+      else if (row.dataset.mounted === 'inside') why = 'It has a mounted folder inside, so it can’t be moved or deleted.';
+      else if (row.dataset.mounted === 'self') why = 'A mounted folder can’t be moved or deleted.' + (shrinkable ? '' : ' It’s read-only, so its videos can’t be shrunk.');
       else if (!removable) why = 'Read-only: this can’t be moved' + (shrinkable || $('#sheet-potato').hidden ? ' or deleted.' : ', shrunk or deleted.');
       const note = $('#sheet-note');
       note.hidden = !why;
@@ -1155,12 +1155,17 @@
     // Uploads with a progress bar; works from the file picker or drag and drop.
     const form = $('#upload-form'), input = $('#file-input');
     const human = humanSize;
-    const upload = (files) => {
+    const upload = async (files) => {
       if (!files.length) return;
       const data = new FormData();
-      data.append('path', form.elements.path.value);
       let total = 0;
       for (const f of files) { data.append('files', f, f.name); total += f.size; }
+      try {  // ask first, so one that won't fit is refused before it's sent
+        const res = await fetch({{ url_for('upload_check') | tojson }} + '?' + new URLSearchParams({ path: CURRENT, size: total }), { headers: XHR });
+        if (res.status === 401) { location.reload(); return; }
+        const check = await res.json();
+        if (!check.ok) { toast(check.error, 'error'); return; }
+      } catch { toast('Upload failed. Check the connection and try again.', 'error'); return; }
       const box = document.createElement('div');
       box.className = 'toast progress';
       box.innerHTML = '<div class="what"></div><div class="bar"><span></span></div><small class="how"></small>';
