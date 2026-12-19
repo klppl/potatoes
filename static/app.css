@@ -41,20 +41,15 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
 .btn.icon { width: 44px; padding: 0; }
 .btn:focus-visible, .row-main:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
-@media (max-width: 520px) {
+@media (max-width: 600px) {
   .btn .label { display: none; }
-  .titlebar { gap: 8px; }
-  .titlebar h1 { font-size: 1.3rem; }
-  /* In a folder the path below already ends with its name: leave the row to the buttons. */
-  .titlebar { justify-content: flex-end; }
-  .titlebar h1.in-folder { display: none; }
-  .titlebar .btn { width: 40px; min-height: 40px; padding: 0; }
+  /* The path below already ends with the folder's name: leave the row to the buttons.
+     Eight of them fit on one line, down to 320px. */
+  .titlebar { gap: 4px; justify-content: flex-end; }
+  .titlebar h1 { display: none; }
+  .titlebar .btn { width: min(40px, (100vw - 60px) / 8); min-height: 40px; padding: 0; }
   .titlebar .chip { height: 30px; padding: 0 10px; }
   .chip .long { display: none; }
-}
-@media (max-width: 350px) {
-  .titlebar { gap: 4px; }
-  .titlebar .btn { width: 36px; }
 }
 
 .crumbs { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 8px; white-space: nowrap; }
@@ -66,6 +61,7 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 .crumbs svg.i { width: 18px; height: 18px; vertical-align: -3px; }
 
 .tools { display: flex; gap: 8px; padding-bottom: 12px; }
+#sort { width: 108px; }   /* fits the names; a note after Largest would widen it */
 .search { flex: 1; position: relative; min-width: 0; }
 .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--muted); }
 .search input { width: 100%; height: 44px; padding: 0 12px 0 38px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
@@ -101,6 +97,7 @@ a.row-main::after { content: ""; position: absolute; inset: 0; }
 .acts .more { margin: 0; }
 @media (min-width: 760px) {
   .row { grid-template-columns: 1fr 110px 170px auto; }
+  .no-sizes .row { grid-template-columns: 1fr 170px auto; }
   .cols { display: block; color: var(--muted); font-size: .875rem; padding: 0 8px; white-space: nowrap; }
   .cols.size { text-align: right; }
   .meta { display: none; }
@@ -271,7 +268,7 @@ body.dragging .drop { display: grid; }
 
 /* Select mode */
 .select-btn { flex: none; border-radius: 12px; }
-.select-btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.select-btn[aria-pressed="true"], .toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .pick { display: none; width: 26px; height: 26px; flex: none; border-radius: 50%; border: 2px solid var(--border); place-items: center; color: transparent; }
 .pick svg.i { width: 16px; height: 16px; stroke-width: 2.6; }
 body.selecting .pick { display: grid; }

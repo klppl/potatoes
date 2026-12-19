@@ -30,6 +30,7 @@
     <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7"/></symbol>
     <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
     <symbol id="i-log" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+    <symbol id="i-size" viewBox="0 0 24 24"><rect x="2.5" y="7.5" width="19" height="9" rx="2"/><path d="M6.5 7.5v4M10.2 7.5v3M13.8 7.5v3M17.5 7.5v4"/></symbol>
     <symbol id="i-select" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
@@ -42,7 +43,7 @@
   <header class="top">
     <div class="wrap">
       <div class="titlebar">
-        <h1{% if breadcrumbs %} class="in-folder"{% endif %}>{{ breadcrumbs[-1].name if breadcrumbs else 'Files' }}</h1>
+        <h1>{{ breadcrumbs[-1].name if breadcrumbs else 'Files' }}</h1>
         {% if dev %}<span class="chip dev" title="Test copy: no password">Dev</span>{% endif %}
         {% if writable %}
         <form id="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
@@ -57,6 +58,7 @@
         {% else %}<span class="chip" title="Files can't be added here">Read-only</span>{% endif %}
         <form id="upload-form" hidden><input type="hidden" name="path" value=""><input id="file-input" type="file" hidden></form>
         {% endif %}
+        <button class="btn icon toggle" type="button" id="sizes-btn" title="{% if sizes_locked %}Sizes (set in the container settings){% else %}{{ 'Hide sizes' if show_sizes else 'Show sizes' }}{% endif %}" aria-label="Show sizes" aria-pressed="{{ 'true' if show_sizes else 'false' }}"{% if sizes_locked %} disabled{% endif %}><svg class="i"><use href="#i-size"/></svg></button>
         <a class="btn icon" href="{{ url_for('log_page') }}" title="Log" aria-label="Log"><svg class="i"><use href="#i-log"/></svg></a>
         <button class="btn icon" type="button" id="queue-btn" title="Potato queue" aria-label="Potato queue"{% if not potato_listed %} disabled{% endif %}><svg class="i"><use href="#i-potato"/></svg></button>
         <button class="btn icon trash-btn" type="button" id="trash-btn" title="Scheduled for deletion" aria-label="Scheduled for deletion"><svg class="i"><use href="#i-trash"/></svg><span class="count" id="trash-count"{% if not trash_count %} hidden{% endif %}>{{ trash_count }}</span></button>
@@ -103,7 +105,7 @@
     </div>
     {% endif %}
     <p class="summary" id="summary"></p>
-    <ul class="list" id="list">
+    <ul class="list{% if not show_sizes %} no-sizes{% endif %}" id="list">
       {% for item in items %}
       <li class="row" data-name="{{ item.name }}" data-rel="{{ item.rel }}" data-dir="{{ 1 if item.is_dir else 0 }}"
           data-kind="{{ item.kind }}" data-size="{{ item.size }}" data-size-h="{{ item.size_h }}" data-mtime="{{ item.mtime }}"
@@ -120,10 +122,10 @@
           <span class="name-wrap">
             <span class="name">{{ item.name }}</span>
             {% if item.deleted %}<span class="badge del"></span>{% endif %}
-            <span class="meta"><span class="m-size">{{ (('Folder · ' ~ item.size_h) if item.size_h else 'Folder') if item.is_dir else item.size_h }}</span> · <time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
+            <span class="meta">{% if item.is_dir or show_sizes %}<span class="m-size">{{ (('Folder · ' ~ item.size_h) if item.size_h else 'Folder') if item.is_dir else item.size_h }}</span> · {% endif %}<time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
           </span>
         {% if item.is_dir %}</a>{% else %}</div>{% endif %}
-        <span class="cols size">{{ (item.size_h or '—') if item.is_dir else item.size_h }}</span>
+        {% if show_sizes %}<span class="cols size">{{ (item.size_h or '—') if item.is_dir else item.size_h }}</span>{% endif %}
         <span class="cols"><time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
         <span class="acts">
           {% if item.own_mark %}
@@ -504,6 +506,7 @@
 
     // What's listed: search text, plus the Filters switches for hidden and deleted items
     // (both off by default, remembered on this device). Folders always sort first.
+    const SHOW_SIZES = {{ show_sizes | tojson }};
     const search = $('#search'), sort = $('#sort'), emptyBox = $('#empty');
     const showHidden = $('#show-hidden'), showDeleted = $('#show-deleted');
     try {
@@ -524,7 +527,7 @@
       selected.forEach((r) => { if (r.hidden) { selected.delete(r); r.classList.remove('selected'); } });
       if (selecting) updateSel();
       const parts = [`${dirs} folder${dirs === 1 ? '' : 's'}`, `${files} file${files === 1 ? '' : 's'}`];
-      if (files) parts.push(humanSize(bytes));
+      if (files && SHOW_SIZES) parts.push(humanSize(bytes));
       if (concealed) parts.push(`${concealed} filtered out`);
       $('#summary').textContent = parts.join(' · ');
       $('.filter-btn .dot').hidden = !(showHidden.checked || showDeleted.checked);
@@ -554,6 +557,7 @@
     };
     // Folder sizes are counted on the server in the background as soon as the page is asked for.
     // Until they're in, Largest can't be picked; a remembered Largest sort waits for them.
+    // With sizes turned off (the ruler button) nothing is counted and Largest stays off.
     const sizeOpt = sort.querySelector('option[value=size]');
     let wanted = 'name';
     try { wanted = localStorage.getItem('potato.sort') || 'name'; } catch {}
@@ -574,12 +578,15 @@
         const res = await fetch({{ url_for('sizes') | tojson }} + '?path=' + encodeURIComponent(CURRENT), { headers: XHR });
         if (res.status === 401) return;
         const data = await res.json();
+        if (data.off) return;  // turned off meanwhile, on another device
         if (data.ok && data.ready) { sizesIn(data.sizes); return; }
       } catch {}
       sizeTries++;
       setTimeout(pollSizes, sizeTries < 10 ? 1000 : 3000);
     };
-    if ({{ sizes_ready | tojson }} || !rows.some((r) => r.dataset.dir === '1')) {
+    if (!SHOW_SIZES) {
+      sizeOpt.disabled = true; sizeOpt.textContent = 'Largest (sizes off)';
+    } else if ({{ sizes_ready | tojson }} || !rows.some((r) => r.dataset.dir === '1')) {
       sizeOpt.disabled = false;
     } else {
       sizeOpt.disabled = true; sizeOpt.textContent = 'Largest (counting…)';
@@ -1045,6 +1052,14 @@
         try { sessionStorage.setItem('potato.toasts', JSON.stringify([['Options saved.', 'success']])); } catch {}
         location.reload();
       }
+    });
+
+    // The ruler button: the same switch as Show sizes in Options.
+    $('#sizes-btn').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      const r = await post({{ url_for('save_options') | tojson }}, { show_sizes: SHOW_SIZES ? '0' : '1' });
+      if (r && r.ok) location.reload(); else btn.disabled = false;
     });
 
     // Presets (Options → Potato): built-in ones can only be duplicated; your own can be edited and

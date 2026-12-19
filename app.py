@@ -360,7 +360,11 @@ def index():
 
         marks = db.active_marks()
         folder_mark = mark_for(rel_path, marks)
-        sizes = folder_sizes(directory)  # None: being counted in the background
+        options = settings.current()
+        size_option = next(o for o in options if o["option"].key == "show_sizes")
+        show_sizes = size_option["value"]
+        # None: being counted in the background. Turned off, nothing is read from the disks for it.
+        sizes = folder_sizes(directory) if show_sizes else {}
         writable, mounted, locked = can_write(directory), mounts(), on_read_only_mount(directory)
         read_mode = read_only()
         items = []
@@ -403,7 +407,8 @@ def index():
                                skip_home=skip_home is not None,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
                                writable=writable, trash_count=len(marks),
-                               read_only=read_only(), options=settings.current(), sizes_ready=sizes is not None,
+                               read_only=read_only(), options=options, sizes_ready=sizes is not None,
+                               show_sizes=show_sizes, sizes_locked=size_option["source"] == "env",
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
                                presets=presets_view(), cpu_count=len(settings.AVAILABLE_CPUS),
                                hw_status=hardware.describe(hardware.load()),
@@ -594,6 +599,11 @@ size_cache: dict[str, tuple[float, tuple, int]] = {}  # folder rel -> (counted a
 size_queue: list[str] = []                             # folders to count, newest last
 size_cond = threading.Condition()
 size_thread: threading.Thread | None = None
+size_stop = threading.Event()                           # set when Show sizes is turned off
+
+
+class CountingStopped(Exception):
+    """Show sizes was turned off in the middle of a count."""
 
 
 def subfolders(directory: Path) -> list[Path]:
@@ -619,6 +629,8 @@ def cached_size(rel: str, version: tuple, now: float) -> int | None:
 def count_tree(path: Path, marks: dict, version: tuple, now: float) -> int:
     """Bytes in a folder and everything below it, leaving out items marked for deletion.
     Links are not followed. Remembers the size of every folder on the way."""
+    if size_stop.is_set():
+        raise CountingStopped
     rel = relative(path)
     known = cached_size(rel, version, now)
     if known is not None:
@@ -656,6 +668,8 @@ def size_counter() -> None:
                 size_cache.clear()
             for path in subfolders(directory):
                 count_tree(path, marks, version, now)
+        except CountingStopped:
+            pass
         except Exception as exc:  # keep counting other folders
             note(f"could not count folder sizes in {rel or 'Home'}: {exc!r}")
 
@@ -674,6 +688,7 @@ def folder_sizes(directory: Path) -> dict[str, int] | None:
     else:
         return sizes
     with size_cond:
+        size_stop.clear()
         rel = folder_arg(directory)
         if rel in size_queue:
             size_queue.remove(rel)
@@ -683,6 +698,13 @@ def folder_sizes(directory: Path) -> dict[str, int] | None:
             size_thread.start()
         size_cond.notify()
     return None
+
+
+def stop_counting() -> None:
+    """Show sizes was turned off: leave the disks alone, even in the middle of a count."""
+    with size_cond:
+        size_queue.clear()
+        size_stop.set()
 
 
 @app.route("/video-info")
@@ -706,6 +728,8 @@ def sizes():
             raise ValueError("Not a folder")
     except (ValueError, OSError):
         return jsonify(ok=False, error="That folder doesn't exist."), 400
+    if not settings.get("show_sizes"):
+        return jsonify(ok=True, ready=False, off=True, sizes={})
     result = folder_sizes(directory)
     return jsonify(ok=True, ready=result is not None, sizes=result or {})
 
@@ -962,6 +986,8 @@ def save_options():
         return jsonify(ok=False, error=" ".join(problems)), 400
     if values:
         db.write_settings(values)
+        if "show_sizes" in values and not settings.get("show_sizes"):
+            stop_counting()
         for key, value in values.items():
             option = settings.BY_KEY[key]
             note(f"option changed: {option.label} → {settings.shown(option, settings.parse(option, value))}")

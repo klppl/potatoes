@@ -186,6 +186,7 @@ container. A variable always wins, and the option then appears greyed out.
 | --- | --- | --- |
 | Delete after: how long deleted items wait in the trash | `POTATO_DELETE_DELAY_HOURS` | `8` hours |
 | Read-only mode: no uploads, new folders, copies, moves or deletes, and shrinking pauses. Restore still works. | `POTATO_READ_ONLY` (`1` or `0`) | off |
+| Show sizes: sizes in the file list and sorting by Largest, the same as the ruler button | `POTATO_SHOW_SIZES` (`1` or `0`) | off |
 | Stay signed in for | `POTATO_SESSION_DAYS` | `30` days |
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
 | Default preset | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
@@ -219,9 +220,11 @@ Other variables:
   subtitles.
 - If the main page would show nothing but one mounted folder, potato opens that folder instead.
 - **Upload** and **New folder** appear in folders potato can write to.
-- **Filters** shows hidden files and items in the trash. Sort by **Largest** shows the biggest
-  folders first, once potato has counted them in the background. On a big library the first count
-  takes a few seconds and can wake sleeping disks.
+- **The ruler button** at the top right turns sizes on and off for the whole app. They're off at
+  first, because adding up folders on a big library takes a while and can wake sleeping disks. With
+  sizes on, every file and folder shows its size, and you can sort by **Largest** once potato has
+  counted the folders in the background.
+- **Filters** shows hidden files and items in the trash.
 - **Log** shows everything potato did: deletes, shrinks, copies, sign-ins and errors.
 
 ## How potato keeps your files safe

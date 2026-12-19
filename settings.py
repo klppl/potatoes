@@ -71,6 +71,10 @@ OPTIONS = [
     Option("read_only", "POTATO_READ_ONLY", "switch", False, "Read-only mode",
            "No uploads, new folders, copies, moves or deletes. The worker pauses too; "
            "nothing in the trash is removed until you turn this off."),
+    Option("show_sizes", "POTATO_SHOW_SIZES", "switch", False, "Show sizes",
+           "Sizes in the file list, and sorting by Largest. potato reads every folder to add them up, "
+           "which takes a while on a big library and can wake sleeping disks. The ruler button at "
+           "the top does the same."),
     Option("session_days", "POTATO_SESSION_DAYS", "number", 30, "Stay signed in for",
            "How long a sign-in lasts on each device.", "days", 1, 365, 1),
     Option("history_days", "POTATO_HISTORY_DAYS", "number", 30, "Keep history for",
