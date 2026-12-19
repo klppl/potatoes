@@ -58,6 +58,7 @@
         <form id="upload-form" hidden><input type="hidden" name="path" value=""><input id="file-input" type="file" hidden></form>
         {% endif %}
         <a class="btn icon" href="{{ url_for('log_page') }}" title="Log" aria-label="Log"><svg class="i"><use href="#i-log"/></svg></a>
+        <button class="btn icon" type="button" id="queue-btn" title="Potato queue" aria-label="Potato queue"{% if not potato_listed %} disabled{% endif %}><svg class="i"><use href="#i-potato"/></svg></button>
         <button class="btn icon trash-btn" type="button" id="trash-btn" title="Scheduled for deletion" aria-label="Scheduled for deletion"><svg class="i"><use href="#i-trash"/></svg><span class="count" id="trash-count"{% if not trash_count %} hidden{% endif %}>{{ trash_count }}</span></button>
         <button class="btn icon" type="button" id="options-btn" title="Options" aria-label="Options"><svg class="i"><use href="#i-gear"/></svg></button>
         {% if not dev %}
@@ -822,9 +823,16 @@
         }
         return li;
       }));
+      followTrash(data.now);
+    };
+    // Keep the list and the number on the button current: every few seconds while the worker is
+    // deleting something, otherwise when the next item is due. Read-only mode pauses the worker.
+    const followTrash = (now) => {
       clearTimeout(trashTimer);
-      // Keep it current while the worker is busy with something.
-      if (trashDlg.open && trashItems.some((i) => i.status === 'deleting' || i.next_try <= data.now)) trashTimer = setTimeout(loadTrash, 2000);
+      if (!trashItems.length || (READ_ONLY && !trashDlg.open)) return;
+      const busy = trashItems.some((i) => i.status === 'deleting' || i.next_try <= now);
+      const wait = busy ? (trashDlg.open ? 2 : 3) : Math.min(...trashItems.map((i) => i.next_try)) - now + 3;
+      trashTimer = setTimeout(loadTrash, Math.min(wait, 86400) * 1000);
     };
     const loadTrash = async () => {
       try {
@@ -849,6 +857,9 @@
       loadTrash();
     });
     trashAll.addEventListener('click', () => askNow(null));
+    if (!$('#trash-count').hidden) loadTrash();
+    // Timers stop while the page is in the background.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#trash-count').hidden) loadTrash(); });
     $('#trash-btn').addEventListener('click', () => {
       trashItems = []; trashChanged = false;
       trashDlg.showModal(); trashDlg.focus(); loadTrash();
@@ -934,7 +945,7 @@
       const saved = done.filter((i) => i.status === 'done').reduce((n, i) => n + i.src_size - i.new_size, 0);
       $('#pq-sub').textContent = (data.work_problem ? data.work_problem + ' ' : '')
         + (active.length ? `${active.length} video${active.length === 1 ? '' : 's'} to go.` : 'Nothing waiting.')
-        + (saved > 0 ? ` Saved ${humanSize(saved)} so far today.` : '');
+        + (saved > 0 ? ` Saved ${humanSize(saved)} on the videos below.` : '');
       $('#pq-cancel').hidden = !active.length; $('#pq-clear').hidden = !done.length;
       pqList.replaceChildren(...data.items.map((it) => {
         const li = document.createElement('li');
@@ -971,6 +982,7 @@
         data = await res.json();
       } catch { potatoTimer = setTimeout(watchPotato, 6000); return; }
       potatoItems = data.items;
+      $('#queue-btn').disabled = !data.items.length;
       if (data.savings) $('#savings-text').textContent = data.savings;
       const active = data.items.filter((i) => P_ACTIVE.includes(i.status));
       const runningAll = active.filter((i) => i.status !== 'pending');
@@ -980,7 +992,7 @@
           potatoCard = document.createElement('div');
           potatoCard.className = 'toast progress job potato-card';
           potatoCard.innerHTML = '<div class="what"></div><div class="bar"><span></span></div><div class="jl"><small class="how"></small><button class="linkbtn" type="button">Details</button></div>';
-          potatoCard.querySelector('button').addEventListener('click', () => { pqDlg.showModal(); pqDlg.focus(); watchPotato(); });
+          potatoCard.querySelector('button').addEventListener('click', openQueue);
           toasts.append(potatoCard);
         }
         const waiting = active.length - runningAll.length, also = runningAll.length - 1;
@@ -1004,7 +1016,9 @@
       if (pqDlg.open) renderQueue(data);
       if (active.length || pqDlg.open) potatoTimer = setTimeout(watchPotato, pqDlg.open ? 2000 : 4000);
     };
-    $('#potato-show-queue').addEventListener('click', () => { potatoDlg.close(); pqDlg.showModal(); pqDlg.focus(); watchPotato(); });
+    const openQueue = () => { pqDlg.showModal(); pqDlg.focus(); watchPotato(); };
+    $('#potato-show-queue').addEventListener('click', () => { potatoDlg.close(); openQueue(); });
+    $('#queue-btn').addEventListener('click', openQueue);
     $('#pq-cancel').addEventListener('click', () => potatoPost({{ url_for('potato_cancel') | tojson }}, { all: '1' }));
     $('#pq-clear').addEventListener('click', () => potatoPost({{ url_for('potato_clear') | tojson }}, {}));
     if ({{ potato_active | tojson }}) watchPotato();
@@ -1121,7 +1135,7 @@
     });
 
     // The file list may be out of date after changes in the trash: reload it.
-    trashDlg.addEventListener('close', () => { clearTimeout(trashTimer); if (trashChanged) location.reload(); });
+    trashDlg.addEventListener('close', () => { if (trashChanged) location.reload(); });
 
     // Uploads with a progress bar; works from the file picker or drag and drop.
     const form = $('#upload-form'), input = $('#file-input');

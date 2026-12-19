@@ -124,7 +124,8 @@ To update, pull the new image and create the container again. Your settings stay
 1. Find a video or a folder and tap its **potato** button (on a phone, tap **⋯** first). You can also select several items with
    **Select**.
 2. Pick a preset. **x265 · Balanced** is a good start. Then tap **Shrink**.
-3. A card at the top shows the progress. **Details** lists the queue, with Cancel buttons.
+3. A card at the top shows the progress. **Details**, or the potato button at
+   the top right, lists the queue with Cancel buttons, and what finished until you clear it.
 
 For each video, potato makes a smaller copy in the work folder and checks it. If the copy is at
 least 5% smaller (you can change this), it takes the original's place. The original is renamed

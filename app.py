@@ -398,6 +398,7 @@ def index():
                 "mtime_text": modified.strftime("%b %d, %Y %H:%M"),
             })
         items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
+        shrinks = db.shrinks_view(1)
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                skip_home=skip_home is not None,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
@@ -406,7 +407,8 @@ def index():
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
                                presets=presets_view(), cpu_count=len(settings.AVAILABLE_CPUS),
                                hw_status=hardware.describe(hardware.load()),
-                               potato_active=any(s["status"] in db.SHRINK_ACTIVE for s in db.shrinks_view(0)))
+                               potato_listed=bool(shrinks),
+                               potato_active=any(s["status"] in db.SHRINK_ACTIVE for s in shrinks))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")
         return redirect(url_for("index"))
@@ -849,7 +851,7 @@ def potato_start():
 
 @app.route("/potato/jobs")
 def potato_jobs():
-    """The potato queue: waiting and running videos, and ones finished in the last day."""
+    """The potato queue: waiting and running videos, and the last finished ones."""
     items = [{
         "id": r["id"], "name": posixpath.basename(r["src"]), "folder": posixpath.dirname(r["src"]),
         "src": r["src"], "status": r["status"], "stage": r["stage"] or "", "progress": r["progress"],

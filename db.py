@@ -304,15 +304,18 @@ def add_shrinks(paths: list[tuple[str, int]], options: str) -> int:
     return added
 
 
-def shrinks_view(recent_seconds: int = 86400) -> list[sqlite3.Row]:
-    """Shrinks waiting or under way, and ones that finished recently: the running one first, then
-    the waiting ones in order, then the finished ones, newest first."""
+def shrinks_view(finished: int = 100) -> list[sqlite3.Row]:
+    """Shrinks waiting or under way, and the last finished ones (kept until they're cleared or older
+    than "Keep history for"): the running one first, then the waiting ones in order, then the
+    finished ones, newest first."""
+    active = ','.join('?' * len(SHRINK_ACTIVE))
     with connect() as conn:
         return conn.execute(
-            f"""SELECT * FROM shrinks WHERE status IN ({','.join('?' * len(SHRINK_ACTIVE))}) OR finished_at >= ?
+            f"""SELECT * FROM shrinks WHERE status IN ({active}) OR id IN
+                  (SELECT id FROM shrinks WHERE status NOT IN ({active}) ORDER BY finished_at DESC, id DESC LIMIT ?)
                 ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'cancelling' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
                          CASE WHEN status = 'pending' THEN id ELSE -COALESCE(finished_at, 0) END, id DESC""",
-            (*SHRINK_ACTIVE, int(time.time()) - recent_seconds),
+            (*SHRINK_ACTIVE, *SHRINK_ACTIVE, finished),
         ).fetchall()
 
 

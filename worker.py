@@ -132,6 +132,7 @@ def run_once() -> None:
     with db.connect() as conn:
         conn.execute("DELETE FROM marks WHERE status IN ('done', 'skipped') AND finished_at < ?", (keep,))
         conn.execute("DELETE FROM jobs WHERE status IN ('done', 'failed', 'cancelled') AND finished_at < ?", (keep,))
+        conn.execute("DELETE FROM shrinks WHERE status IN ('done', 'failed', 'skipped', 'cancelled') AND finished_at < ?", (keep,))
 
 
 # ---- Copy and move --------------------------------------------------------------

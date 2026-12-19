@@ -52,6 +52,10 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
   .titlebar .chip { height: 30px; padding: 0 10px; }
   .chip .long { display: none; }
 }
+@media (max-width: 350px) {
+  .titlebar { gap: 4px; }
+  .titlebar .btn { width: 36px; }
+}
 
 .crumbs { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 8px; white-space: nowrap; }
 .crumbs::-webkit-scrollbar { display: none; }
