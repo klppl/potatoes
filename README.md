@@ -121,7 +121,7 @@ To update, pull the new image and create the container again. Your settings stay
 
 ## Shrinking videos
 
-1. Find a video or a folder and tap its **potato** button. You can also select several items with
+1. Find a video or a folder and tap its **potato** button (on a phone, tap **⋯** first). You can also select several items with
    **Select**.
 2. Pick a preset. **x265 · Balanced** is a good start. Then tap **Shrink**.
 3. A card at the top shows the progress. **Details** lists the queue, with Cancel buttons.
@@ -213,8 +213,10 @@ Other variables:
 - **Select** (next to Filters) lets you pick several items to copy, move, delete or shrink
   together. Copies and moves run in the background with a progress card. Nothing is ever
   overwritten: if a name is taken, the new item gets a number, as in `file (1).txt`.
-- **Tap a video** to see its format at the bottom of the window: length, codec, resolution, audio and
+- **The ⋯ button** on a file or folder opens everything you can do with it: open, download, copy, move,
+  shrink or delete. For a video, its format is at the bottom: length, codec, resolution, audio and
   subtitles.
+- If the main page would show nothing but one mounted folder, potato opens that folder instead.
 - **Upload** and **New folder** appear in folders potato can write to.
 - **Filters** shows hidden files and items in the trash. Sort by **Largest** shows the biggest
   folders first, once potato has counted them in the background. On a big library the first count

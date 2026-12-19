@@ -69,10 +69,11 @@
         {% endif %}
       </div>
       <nav class="crumbs" aria-label="Folder path">
-        <a href="{{ url_for('index') }}" {% if not breadcrumbs %}aria-current="page"{% endif %}><svg class="i"><use href="#i-home"/></svg> Home</a>
+        {% if not skip_home %}<a href="{{ url_for('index') }}" {% if not breadcrumbs %}aria-current="page"{% endif %}><svg class="i"><use href="#i-home"/></svg> Home</a>{% endif %}
         {% for part in breadcrumbs %}
-          <svg class="i sep" aria-hidden="true"><use href="#i-chev"/></svg>
-          <a href="{{ url_for('index', path=part.path) }}" {% if loop.last %}aria-current="page"{% endif %}>{{ part.name }}</a>
+          {% set first = skip_home and loop.first %}
+          {% if not first %}<svg class="i sep" aria-hidden="true"><use href="#i-chev"/></svg>{% endif %}
+          <a href="{{ url_for('index', path=part.path) }}" {% if loop.last %}aria-current="page"{% endif %}>{% if first %}<svg class="i"><use href="#i-home"/></svg> {% endif %}{{ part.name }}</a>
         {% endfor %}
       </nav>
       <div class="tools">
@@ -114,7 +115,7 @@
         {% if item.is_dir %}
         <a class="row-main" href="{{ url_for('index', path=item.rel) }}">
         {% else %}
-        <button class="row-main" type="button" data-action="sheet">
+        <div class="row-main">
         {% endif %}
           <span class="pick" aria-hidden="true"><svg class="i"><use href="#i-check"/></svg></span>
           <span class="ficon k-{{ item.kind }}"><svg class="i"><use href="#i-{{ item.kind }}"/></svg></span>
@@ -123,7 +124,7 @@
             {% if item.deleted %}<span class="badge del"></span>{% endif %}
             <span class="meta"><span class="m-size">{{ (('Folder · ' ~ item.size_h) if item.size_h else 'Folder') if item.is_dir else item.size_h }}</span> · <time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
           </span>
-        {% if item.is_dir %}</a>{% else %}</button>{% endif %}
+        {% if item.is_dir %}</a>{% else %}</div>{% endif %}
         <span class="cols size">{{ (item.size_h or '—') if item.is_dir else item.size_h }}</span>
         <span class="cols"><time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
         <span class="acts">
@@ -132,19 +133,14 @@
           {% else %}
           <span class="btn icon wide" aria-hidden="true"></span>
           {% endif %}
-          {% if not item.deleted and not read_only and (item.is_dir or item.kind == 'video') %}
+          {% if item.own_mark %}
+          <button class="btn icon wide" type="button" data-action="restore" title="Restore" aria-label="Restore {{ item.name }}"><svg class="i"><use href="#i-restore"/></svg></button>
+          {% elif not item.deleted and not read_only and (item.is_dir or item.kind == 'video') %}
           <button class="btn icon wide potato-btn" type="button" data-action="potato" title="{{ 'Potato: shrink videos' if item.shrinkable else 'Read-only: can’t be shrunk' }}" aria-label="Shrink {{ item.name }}"{% if not item.shrinkable %} disabled{% endif %}><svg class="i"><use href="#i-potato"/></svg></button>
           {% else %}
           <span class="btn icon wide" aria-hidden="true"></span>
           {% endif %}
-          {% if item.own_mark %}
-          <button class="btn icon wide" type="button" data-action="restore" title="Restore" aria-label="Restore {{ item.name }}"><svg class="i"><use href="#i-restore"/></svg></button>
-          {% elif not item.deleted %}
-          <button class="btn icon wide" type="button" data-action="delete" title="{{ 'Delete' if item.removable else 'A mounted folder can’t be deleted' if item.mounted else 'Read-only: can’t be deleted' }}" aria-label="Delete {{ item.name }}"{% if not item.removable %} disabled{% endif %}><svg class="i"><use href="#i-trash"/></svg></button>
-          {% else %}
-          <span class="btn icon wide" aria-hidden="true"></span>
-          {% endif %}
-          <button class="btn icon more" type="button" data-action="sheet" aria-label="Actions for {{ item.name }}"><svg class="i"><use href="#i-more"/></svg></button>
+          <button class="btn icon more" type="button" data-action="sheet" title="Details and actions" aria-label="Actions for {{ item.name }}"><svg class="i"><use href="#i-more"/></svg></button>
         </span>
       </li>
       {% endfor %}
@@ -514,7 +510,6 @@
       if (!btn) return;
       const row = btn.closest('.row');
       if (btn.dataset.action === 'sheet') openSheet(row);
-      if (btn.dataset.action === 'delete') openConfirm([row]);
       if (btn.dataset.action === 'restore') restore(row);
       if (btn.dataset.action === 'potato') openPotato([row]);
     });

@@ -72,11 +72,14 @@ select { height: 44px; padding: 0 34px 0 14px; border-radius: 12px; border: 1px 
 .summary { color: var(--muted); font-size: .875rem; margin: 14px 4px 8px; }
 .list { list-style: none; margin: 0 0 32px; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .list:not(:has(.row)) { display: none; }
-.row { display: grid; grid-template-columns: 1fr auto; align-items: center; min-height: var(--row-h); border-top: 1px solid var(--border); }
+.row { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; min-height: var(--row-h); border-top: 1px solid var(--border); }
 .row:first-child { border-top: 0; }
 .row[hidden] { display: none; }
 .row-main { display: flex; align-items: center; gap: 14px; padding: 10px 8px 10px 14px; min-width: 0; text-align: left;
-  background: none; border: 0; cursor: pointer; width: 100%; height: 100%; -webkit-tap-highlight-color: transparent; }
+  background: none; border: 0; width: 100%; height: 100%; -webkit-tap-highlight-color: transparent; }
+/* A folder's link covers its whole row, under the buttons. */
+a.row-main::after { content: ""; position: absolute; inset: 0; }
+.acts a, .acts button { position: relative; z-index: 1; }
 .row:hover { background: var(--surface-2); }
 .ficon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; flex: none;
   color: var(--kc); background: color-mix(in srgb, var(--kc) 14%, transparent); }
@@ -91,6 +94,7 @@ select { height: 44px; padding: 0 34px 0 14px; border-radius: 12px; border: 1px 
 .acts .btn { border: 0; background: none; color: var(--muted); }
 .acts .btn:hover { background: var(--surface-2); color: var(--text); }
 .acts .wide { display: none; }
+.acts .more { margin: 0; }
 @media (min-width: 760px) {
   .row { grid-template-columns: 1fr 110px 170px auto; }
   .cols { display: block; color: var(--muted); font-size: .875rem; padding: 0 8px; white-space: nowrap; }
@@ -98,7 +102,6 @@ select { height: 44px; padding: 0 34px 0 14px; border-radius: 12px; border: 1px 
   .meta { display: none; }
   .acts { width: 150px; justify-content: flex-end; }
   .acts .wide { display: inline-flex; }
-  .acts .more { display: none; }
 }
 .empty { padding: 48px 16px; text-align: center; color: var(--muted); }
 .empty svg.i { width: 40px; height: 40px; display: block; margin: 0 auto 8px; opacity: .6; }

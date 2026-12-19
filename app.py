@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from datetime import datetime, timedelta
+from itertools import islice
 from pathlib import Path
 
 from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, session, url_for
@@ -204,6 +205,22 @@ def can_remove(path: Path) -> bool:
     return os.access(path, os.W_OK) and str(path) not in mounts()
 
 
+def only_folder() -> str | None:
+    """The one folder on the main page, when there's nothing else there and nothing can be added:
+    the main page is then skipped. None if the main page is worth showing."""
+    if can_write(ROOT):
+        return None
+    try:
+        with os.scandir(ROOT) as entries:
+            found = list(islice(entries, 2))
+        # It has to be one that opens: if it failed, its page would send the user back here, forever.
+        if len(found) == 1 and found[0].is_dir(follow_symlinks=False) and os.access(found[0].path, os.R_OK | os.X_OK):
+            return found[0].name
+    except OSError:
+        pass
+    return None
+
+
 def note(message: str) -> None:
     """A line for the container log and the Log page (run.py keeps a copy)."""
     print(message, flush=True)
@@ -335,6 +352,9 @@ def index():
             raise ValueError("Not a directory")
 
         rel_path = folder_arg(directory)
+        skip_home = only_folder()
+        if skip_home and not rel_path:
+            return redirect(url_for("index", path=skip_home))
         parts = Path(rel_path).parts if rel_path else ()
         breadcrumbs = [{"name": name, "path": "/".join(parts[:i + 1])} for i, name in enumerate(parts)]
 
@@ -379,6 +399,7 @@ def index():
             })
         items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
+                               skip_home=skip_home is not None,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
                                writable=writable, trash_count=len(marks),
                                read_only=read_only(), options=settings.current(), sizes_ready=sizes is not None,
@@ -552,6 +573,9 @@ def folders():
     rel = folder_arg(directory)
     if mark_for(rel, marks):
         directory, rel = ROOT, ""
+    skip_home = only_folder()
+    if skip_home and not rel:
+        directory, rel = ROOT / skip_home, skip_home
     subfolders = []
     try:
         for path in directory.iterdir():
@@ -567,7 +591,7 @@ def folders():
         pass
     subfolders.sort(key=lambda f: f["name"].lower())
     parts = Path(rel).parts if rel else ()
-    crumbs = [{"name": "Home", "path": ""}] + [{"name": p, "path": "/".join(parts[:i + 1])} for i, p in enumerate(parts)]
+    crumbs = ([] if skip_home else [{"name": "Home", "path": ""}]) + [{"name": p, "path": "/".join(parts[:i + 1])} for i, p in enumerate(parts)]
     return jsonify(ok=True, path=rel, crumbs=crumbs, folders=subfolders, writable=can_write(directory))
 
 
