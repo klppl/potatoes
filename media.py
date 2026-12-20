@@ -234,3 +234,15 @@ def check_output(src_info: dict, out_info: dict) -> None:
     a, b = duration(src_info), duration(out_info)
     if abs(a - b) > max(2.0, a * 0.01):
         raise ValueError(f"the new file is {b:.0f} s long instead of {a:.0f} s")
+
+
+def writable_folder(directory: Path, root: Path) -> bool:
+    if not os.access(directory, os.W_OK):
+        return False
+    path = directory
+    while True:
+        if os.path.ismount(path):
+            return True
+        if path == root:
+            return False
+        path = path.parent

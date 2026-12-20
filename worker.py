@@ -24,6 +24,7 @@ import hardware
 import media
 import presets
 import settings
+import tautulli
 import volumes
 
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
@@ -619,6 +620,7 @@ def run_shrink(job) -> None:
         if temp.stat().st_size != new_size:
             raise ValueError("the new file didn't copy over completely")
         keep_times(src, temp)
+        output_mtime = temp.stat().st_mtime_ns
         # The swap: two renames in the same folder, not cancellable.
         os.rename(src, old)
         swapped = True
@@ -629,6 +631,9 @@ def run_shrink(job) -> None:
                 + (f", on {hw['name']}" if hw else "") + f". The original is in the trash as “{old.name}”.")
         with db.connect() as conn:
             db.mark(rel_of(old), False, before.st_size, int(before.st_mtime), settings.delete_delay(), conn)
+            # Keep auto mode from encoding the result again after the job history expires.
+            conn.execute("INSERT OR REPLACE INTO tautulli_attempts VALUES (?, ?, ?)",
+                         (rel_of(final), new_size, output_mtime))
             finish_shrink(conn, shrink_id, "done", note, new_size=new_size)
         renamed = f" → {final.name}" if final.name != src.name else ""
         log(f"shrank {src_rel}{renamed}: {human(before.st_size)} → {human(new_size)} (saved {saved}); "
@@ -681,10 +686,13 @@ def recover_shrinks() -> None:
                 os.rename(temp, final)  # crashed between the two renames
             if final.is_file() and not (temp is not None and temp.exists()):
                 st = old.stat()
+                output = final.stat()
                 with db.connect() as conn:
                     db.mark(job["old"], False, st.st_size, int(st.st_mtime), settings.delete_delay(), conn)
+                    conn.execute("INSERT OR REPLACE INTO tautulli_attempts VALUES (?, ?, ?)",
+                                 (job["dest"], output.st_size, output.st_mtime_ns))
                     finish_shrink(conn, job["id"], "done", f"Finished after a restart. The original is in the trash as “{old.name}”.",
-                                  new_size=final.stat().st_size)
+                                  new_size=output.st_size)
                 log(f"finished shrinking {job['src']} after a restart")
                 continue
         if temp is not None and temp.exists() and src.exists():
@@ -759,8 +767,19 @@ def main() -> None:
     recover_shrinks()
     threading.Thread(target=transfer_loop, daemon=True).start()
     threading.Thread(target=shrink_loop, daemon=True).start()
+    refresh = None
+    next_auto = 0
     while True:
         try:
+            if refresh is None or not refresh.is_alive():
+                scheduled = time.monotonic() >= next_auto
+                if scheduled:
+                    next_auto = time.monotonic() + 3600
+                with db.connect() as conn:
+                    requested = conn.execute("SELECT requested FROM tautulli_cache").fetchone()[0]
+                if requested or (scheduled and settings.tautulli_config()[0]["tautulli_auto"] == "1"):
+                    refresh = threading.Thread(target=tautulli.tick, args=(ROOT, scheduled), daemon=True)
+                    refresh.start()
             run_once()
         except Exception as exc:  # keep running; the next poll tries again
             log(f"error: {exc!r}")

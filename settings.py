@@ -235,3 +235,47 @@ def parse_error(option: Option, raw: str) -> str:
         return ""
     except ValueError as exc:
         return str(exc)
+
+
+# Tautulli has a separate form model so the key never enters current(), templates or option logs.
+TAUTULLI = {
+    "tautulli_url": "",
+    "tautulli_api_key": "",
+    "plex_paths": "",
+    "tautulli_days": "30",
+    "tautulli_auto": "0",
+    "tautulli_limit": "3",
+    "tautulli_preset": presets.DEFAULT_ID,
+}
+
+
+def tautulli_config(form=None):
+    saved = db.read_settings()
+    values, locked = {}, set()
+    for key, default in TAUTULLI.items():
+        env = os.getenv("POTATO_" + key.upper())
+        value = saved.get(key, default)
+        if env is not None:
+            value = env
+            locked.add(key)
+        elif form is not None:
+            if key == "tautulli_api_key":
+                if form.get("clear_key") == "1":
+                    value = ""
+                elif form.get(key, "").strip():
+                    value = form[key]
+            else:
+                value = form.get(key, value)
+        values[key] = value.strip()
+    if "tautulli_api_key" in locked:
+        # Never send an environment key to an address chosen through Options.
+        locked.add("tautulli_url")
+        values["tautulli_url"] = os.getenv("POTATO_TAUTULLI_URL", "").strip()
+    auto = values["tautulli_auto"].lower()
+    if auto in TRUE | FALSE:
+        values["tautulli_auto"] = "1" if auto in TRUE else "0"
+    if (form is not None and "tautulli_url" not in locked
+            and values["tautulli_url"] != saved.get("tautulli_url", "")):
+        if values["tautulli_api_key"] and not form.get("tautulli_api_key", "").strip():
+            raise ValueError("Enter the key for the new URL, or clear the saved key first.")
+    return values, locked

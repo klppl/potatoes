@@ -22,6 +22,7 @@ import hardware
 import media
 import presets
 import settings
+import tautulli
 import volumes
 
 
@@ -208,15 +209,7 @@ def can_write(directory: Path) -> bool:
     Folders outside any mount live inside the container and vanish on recreate, such as
     /data itself when only subfolders of it are mounted.
     """
-    if read_only() or not os.access(directory, os.W_OK):
-        return False
-    path = directory
-    while True:
-        if os.path.ismount(path):
-            return True
-        if path == ROOT:
-            return False
-        path = path.parent
+    return not read_only() and media.writable_folder(directory, ROOT)
 
 
 def on_read_only_mount(path: Path) -> bool:
@@ -500,7 +493,7 @@ def index():
                                skip_home=skip_home is not None,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
                                writable=writable, trash_count=len(marks),
-                               read_only=read_only(), options=options, sizes_ready=sizes is not None,
+                               read_only=read_only(), options=options, tv=tv_options(), sizes_ready=sizes is not None,
                                show_sizes=show_sizes, sizes_locked=size_option["source"] == "env",
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
                                presets=presets_view(), cpu_count=len(settings.AVAILABLE_CPUS),
@@ -1127,16 +1120,34 @@ def save_options():
             continue
         if value != entry["value"]:
             values[option.key] = settings.to_text(option, value)
+    tv_changes = {}
+    if any(key in request.form for key in (*settings.TAUTULLI, "clear_key")):
+        try:
+            config, locked = settings.tautulli_config(request.form)
+            current, _ = settings.tautulli_config()
+            tv_changes = {k: v for k, v in config.items() if k not in locked and current[k] != v}
+            if tv_changes:
+                tautulli.validate(config, ROOT)
+        except (ValueError, OSError, RuntimeError) as exc:
+            problems.append(str(exc) if isinstance(exc, ValueError) else "Check the mapped folders.")
     if problems:
         return jsonify(ok=False, error=" ".join(problems)), 400
-    if values:
-        db.write_settings(values)
+    if tv_changes or values:
+        db.write_settings({**values, **tv_changes})
         if "show_sizes" in values and not settings.get("show_sizes"):
             stop_counting()
+        for key, value in tv_changes.items():
+            if key == "tautulli_api_key":
+                note("option changed: Tautulli key " + ("changed" if value else "cleared"))
+            else:
+                label = key.replace("_", " ").capitalize()
+                # URLs and paths can contain private information.
+                detail = f" → {value}" if key in ("tautulli_days", "tautulli_limit", "tautulli_auto") else ""
+                note(f"option changed: {label}{detail}")
         for key, value in values.items():
             option = settings.BY_KEY[key]
             note(f"option changed: {option.label} → {settings.shown(option, settings.parse(option, value))}")
-    return jsonify(ok=True, changed=len(values))
+    return jsonify(ok=True, changed=len(values) + len(tv_changes))
 
 
 LOG_SOURCES = ("worker", "web", "system")
@@ -1158,6 +1169,70 @@ def log_data():
                        after=whole_number(request.args.get("after")), limit=limit)
     items = [{"id": r["id"], "ts": r["ts"], "source": r["source"], "level": r["level"], "line": r["line"]} for r in rows]
     return jsonify(ok=True, items=items, more=len(rows) == limit)
+
+
+def tv_options():
+    config, locked = settings.tautulli_config()
+    ready = tautulli.configured(config)
+    config["tautulli_api_key"] = bool(config["tautulli_api_key"])
+    try:
+        folders = sorted(str(p) for p in ROOT.iterdir() if not p.is_symlink() and p.is_dir())
+    except OSError:
+        folders = []
+    return dict(values_by_key=config, locked=locked, ready=ready, folders=folders)
+
+
+@app.post("/tautulli/test")
+def test_connection():
+    try:
+        config, _ = settings.tautulli_config(request.form)
+        pairs = tautulli.validate(config, ROOT)
+        if not tautulli.configured(config):
+            raise ValueError("Enter a Tautulli URL and key first.")
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    except (OSError, RuntimeError):
+        return jsonify(ok=False, error="Check the mapped folders."), 400
+    try:
+        message = tautulli.Client(config, testing=True).samples(pairs)
+        return jsonify(ok=True, message=message.replace(config["tautulli_api_key"], "…"))
+    except tautulli.APIError as exc:
+        return jsonify(ok=False, error=str(exc)), 502
+    except Exception:
+        return jsonify(ok=False, error=tautulli.DOWN), 502
+
+
+@app.route("/least-watched", methods=["GET", "POST"])
+def least_watched():
+    config, _ = settings.tautulli_config()
+    ready = tautulli.configured(config)
+    state, items = tautulli.snapshot(config)
+    if request.method == "POST":
+        if ready and "refresh" in request.form:
+            with db.connect() as conn:
+                conn.execute("UPDATE tautulli_cache SET requested=1, error=NULL")
+        elif ready:
+            preset = presets.find(request.form.get("preset"))
+            count = request.form.get("count", type=int)
+            if "one" in request.form:
+                items = [i for i in items if i["rel"] == request.form["one"]]
+                if items and tautulli.changed(ROOT, items[0]):
+                    flash("This file changed since the last refresh. Refresh to see it again.")
+                    return redirect(url_for("least_watched"))
+                count = 1
+            added = tautulli.queue(ROOT, items, preset, count) if count and 1 <= count <= 100 else 0
+            flash(f"Queued {added}." if added else "Nothing queued. Check write access, preset and work folder.")
+        return redirect(url_for("least_watched"))
+    total = len(items)
+    items = items[:200]
+    for item in items:
+        item["played"] = datetime.fromtimestamp(item["last"]).date() if item["last"] else "Never"
+        item["size_h"] = human_size(item["size"])
+        ratio = .1 if item["codec"].lower() in ("hevc", "h265", "av1") else .35
+        item["saving"] = human_size(item["size"] * ratio)
+    return render_template("least.html", ready=ready, state=state, items=items, total=total, presets=presets_view(),
+                           refreshed=datetime.fromtimestamp(state["refreshed"]) if state["refreshed"] else None,
+                           default=settings.get("shrink_preset"), read_only=read_only())
 
 
 if __name__ == "__main__":

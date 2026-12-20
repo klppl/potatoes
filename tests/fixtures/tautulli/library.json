@@ -1,0 +1,22 @@
+{
+  "get_library_names": [
+    {"section_id": 1, "section_name": "Movies", "section_type": "movie"},
+    {"section_id": 2, "section_name": "Series", "section_type": "show"}
+  ],
+  "movie": [
+    {"title": "Small", "rating_key": "1", "added_at": "100", "last_played": null, "play_count": null, "video_codec": "h264"},
+    {"title": "Film", "rating_key": "2", "added_at": "200", "last_played": null, "play_count": 0, "video_codec": "h264"},
+    {"title": "Later", "rating_key": "3", "added_at": "200", "last_played": 1700000000, "play_count": 1},
+    {"title": "New", "rating_key": "4", "added_at": "4102444800", "last_played": null, "play_count": 0}
+  ],
+  "show": [{"title": "Series", "rating_key": "5"}],
+  "season": [{"title": "Season 1", "rating_key": "6"}],
+  "episode": [{"title": "Pilot", "rating_key": "7", "added_at": "300", "last_played": 1600000000, "play_count": 4}],
+  "get_metadata": {
+    "1": {"media_info": [{"parts": [{"file": "/plex/Small.mkv"}]}]},
+    "2": {"media_info": [{"parts": [{"file": "/plex/Film.mkv"}]}]},
+    "3": {"media_info": [{"parts": [{"file": "/plex/Later.mkv"}]}]},
+    "4": {"media_info": [{"parts": [{"file": "/plex/New.mkv"}]}]},
+    "7": {"media_info": [{"video_codec": "hevc", "parts": [{"file": "/plex/Pilot.mkv"}]}]}
+  }
+}

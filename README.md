@@ -224,6 +224,43 @@ Other variables:
 | `TZ` | Time zone for times in the app, for example `Europe/London`. |
 | `SECRET_KEY` | Optional. Signs the sign-in cookie. If unset, potato makes one and keeps it in `/config`. |
 
+### Shrink the least watched first
+
+In **Options → Tautulli**, set the URL and API key for your server.
+Use the URL potato can reach from its container. Use HTTPS on untrusted networks.
+Potato tries the X-Api-Key header first. Older servers require the key in the query
+string, so disable query logging on any reverse proxy in front of them.
+A key saved in Options lives in the
+database, so protect your config folder and backups.
+
+If you set `POTATO_TAUTULLI_API_KEY`, also set `POTATO_TAUTULLI_URL`.
+Both fields are then locked and potato ignores any URL previously saved in Options.
+
+Use absolute Unix paths without `;` or `=`. Windows paths are unsupported.
+Add a row for each Plex share, for example `/media/MOVIES` → `/data/Movies`.
+**Test connection** checks up to 25 files per active movie or TV library, stopping at
+the first visible file. Allow up to 10 seconds per library and a minute overall.
+The results include earlier checks even when a library times out. Unmapped shares
+are skipped during scans, so you can leave remote shares out of your mappings.
+Save, then open **Options → Least watched** and press **Refresh**. The worker scans movies
+and individual episodes in the background. Allow at least four minutes per thousand videos.
+Only mapped files potato can see are listed. Never played comes first, then oldest play.
+Larger files win ties. Pick a preset and queue one video or the first few.
+
+| Variable | Default and meaning |
+| --- | --- |
+| `POTATO_TAUTULLI_URL` | Server URL, including any base path |
+| `POTATO_TAUTULLI_API_KEY` | API key from Tautulli settings |
+| `POTATO_PLEX_PATHS` | Paths separated by semicolons, e.g. `/movies=/data/Movies;/shows=/data/TV` |
+| `POTATO_TAUTULLI_DAYS` | 30 days. Use 0 to include recent additions |
+| `POTATO_TAUTULLI_AUTO` | 0 (off). Set to 1 to refresh daily and top up hourly |
+| `POTATO_TAUTULLI_LIMIT` | 3 active videos including manual jobs. Manual queueing can exceed this limit |
+| `POTATO_TAUTULLI_PRESET` | `x265-balanced`. Preset name or id for automatic jobs |
+
+Automatic jobs use the same minimum saving, replacement and trash rules as manual jobs.
+They skip videos already in the target codec unless the preset reduces their height.
+They also skip files already in potato’s job history and unchanged files already tried from this list.
+
 ## The file manager
 
 - **Delete** puts an item in the trash (the trash button at the top right). It's really deleted

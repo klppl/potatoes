@@ -11,6 +11,13 @@ from pathlib import Path
 DB_PATH = Path(os.environ.get("POTATO_DB", "/config/potato.db"))
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS tautulli_cache (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    source TEXT, refreshed INTEGER, items TEXT, requested INTEGER DEFAULT 0, error TEXT
+);
+CREATE TABLE IF NOT EXISTS tautulli_attempts (
+    src TEXT PRIMARY KEY, size INTEGER, mtime INTEGER
+);
 CREATE TABLE IF NOT EXISTS marks (
     id INTEGER PRIMARY KEY,
     rel TEXT NOT NULL UNIQUE,        -- path relative to DATA_ROOT
@@ -112,6 +119,7 @@ def connect() -> sqlite3.Connection:
     global _started
     conn.executescript(SCHEMA)
     if not _started:
+        conn.execute("INSERT OR IGNORE INTO tautulli_cache (id) VALUES (1)")
         conn.executescript(STATS_START)
         _started = True
     return conn
@@ -322,11 +330,15 @@ def cancel_job(job_id: int) -> bool:
 SHRINK_ACTIVE = ("pending", "running", "cancelling")
 
 
-def add_shrinks(paths: list[tuple[str, int]], options: str) -> int:
+def add_shrinks(paths: list[tuple[str, int]], options: str, *, capacity=None, attempts=None) -> int:
     """Queue each (relative path, size) for shrinking, unless it's already waiting or under way."""
     now = int(time.time())
     added = 0
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if capacity is not None:
+            active = conn.execute("SELECT COUNT(*) FROM shrinks WHERE status IN (?, ?, ?)", SHRINK_ACTIVE).fetchone()[0]
+            paths = paths[:max(0, capacity - active)]
         for rel, size in paths:
             busy = conn.execute(
                 f"SELECT 1 FROM shrinks WHERE src = ? AND status IN ({','.join('?' * len(SHRINK_ACTIVE))})",
@@ -334,6 +346,9 @@ def add_shrinks(paths: list[tuple[str, int]], options: str) -> int:
             if not busy:
                 conn.execute("INSERT INTO shrinks (src, options, src_size, created_at) VALUES (?, ?, ?, ?)",
                              (rel, options, size, now))
+                if attempts:
+                    conn.execute("INSERT OR REPLACE INTO tautulli_attempts VALUES (?, ?, ?)",
+                                 (rel, size, attempts[rel]))
                 added += 1
     return added
 

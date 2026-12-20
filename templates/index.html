@@ -297,6 +297,7 @@
       {% endif %}
       {% endfor %}
       {% endfor %}
+      {% include '_tautulli.html' %}
       <p class="note err" id="options-error" hidden></p>
       <div class="row2">
         <button class="btn" type="button" data-close>Cancel</button>
@@ -1034,6 +1035,7 @@
     // Options set by an environment variable are disabled and not sent.
     const optDlg = $('#options'), optForm = $('#options-form'), optErr = $('#options-error');
     $('#options-btn').addEventListener('click', () => { optForm.reset(); optErr.hidden = true; optDlg.showModal(); optDlg.focus(); });
+    {% include '_tautulli.js' %}
     optForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const bad = [...optForm.querySelectorAll('input[type=number]:enabled')].find((i) => !i.checkValidity());
@@ -1042,8 +1044,7 @@
         optErr.textContent = label + ': use ' + bad.min + ' to ' + bad.max + ' ' + bad.nextElementSibling.textContent + '.';
         optErr.hidden = false; bad.focus(); return;
       }
-      const fields = {};
-      optForm.querySelectorAll('input:enabled, select:enabled').forEach((i) => { fields[i.name] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
+      const fields = optionFields();
       const r = await post({{ url_for('save_options') | tojson }}, fields);
       if (!r) return;
       if (!r.ok) { optErr.textContent = r.error || 'Couldn’t save the options.'; optErr.hidden = false; return; }

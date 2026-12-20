@@ -1,0 +1,27 @@
+{
+  "get_library_names": [
+    {"section_id": 1, "section_name": "Archived Movies", "section_type": "movie", "is_archived": true},
+    {"section_id": "1", "section_name": "Movies", "section_type": "movie", "is_archived": "0"},
+    {"section_id": 1, "section_name": "Duplicate", "section_type": "movie"},
+    {"section_id": 4, "section_name": "Empty", "section_type": "movie"},
+    {"section_id": 3, "section_name": "Anime", "section_type": "movie"},
+    {"section_id": 2, "section_name": "Series", "section_type": "show"},
+    {"section_id": 5, "section_name": "Archived", "section_type": "movie", "is_archived": "1"}
+  ],
+  "sections": {
+    "1": [
+      {"title": "Remote A", "rating_key": "11", "added_at": "100"},
+      {"title": "Remote B", "rating_key": "12", "added_at": "100"},
+      {"title": "Remote C", "rating_key": "13", "added_at": "100"},
+      {"title": "Film", "rating_key": "2", "added_at": "100"}
+    ],
+    "3": [{"title": "Remote D", "rating_key": "14", "added_at": "100"}],
+    "4": []
+  },
+  "get_metadata": {
+    "11": {"media_info": [{"parts": [{"file": "/RemoteA/Movies/A/one.mkv"}]}]},
+    "12": {"media_info": [{"parts": [{"file": "/RemoteA/Movies/B/two.mkv"}]}]},
+    "13": {"media_info": [{"parts": [{"file": "/RemoteB/Movies/C/three.mkv"}]}]},
+    "14": {"media_info": [{"parts": [{"file": "/RemoteB/Anime/D/four.mkv"}]}]}
+  }
+}

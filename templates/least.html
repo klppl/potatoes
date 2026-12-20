@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Files">
+  <title>{% if dev %}Dev · {% endif %}Least watched · Files</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_v) }}">
+</head>
+<body>
+<header class="top"><div class="wrap least-header">
+  <a class="btn" href="{{ url_for('index') }}">Files</a><h1>Least watched</h1>
+  {% if ready %}<form method="post"><button name="refresh" class="btn" {% if state.requested %}disabled{% endif %}>Refresh</button></form>{% endif %}
+</div></header>
+<main class="wrap">
+  {% for message in get_flashed_messages() %}<p role="status">{{ message }}</p>{% endfor %}
+  {% if not ready %}<p>Connect Tautulli in Options first.</p>
+  {% elif state.requested %}<p>Checking libraries… Large libraries can take a while.</p>
+  <script nonce="{{ nonce }}">setTimeout(() => location.reload(), 5000);</script>
+  {% elif state.error %}<p>{{ state.error }}</p>
+  {% elif not refreshed %}<p>Refresh to find videos.</p>{% endif %}
+  {% if refreshed %}<p>Last updated {{ refreshed }} · {{ total }} videos</p>{% endif %}
+  {% if state.unmapped %}<p>Skipped {{ state.unmapped }} file{{ '' if state.unmapped == 1 else 's' }} on Plex paths without a mapping.</p>{% endif %}
+  {% if state.skipped %}<p>Skipped {{ state.skipped }} shows, seasons or videos that couldn’t be read. {{ state.warning }}</p>{% endif %}
+  {% if total > items|length %}<p>Showing the first {{ items|length }} of {{ total }}</p>{% endif %}
+  {% if items %}
+  <form method="post" class="least">
+    <div class="least-controls">
+      <select aria-label="Preset" name="preset">{% for p in presets %}<option value="{{ p.id }}" {% if p.id == default %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+      <button class="btn primary" {% if read_only %}disabled{% endif %}>Queue top</button>
+      <input aria-label="How many videos" type="number" name="count" value="3" min="1" max="100" required>
+    </div>
+    <p>Rough savings assume 10% for HEVC and AV1, 35% for other codecs. Actual savings depend on the preset and video.</p>
+    {% for i in items %}
+    <article><div><b>{{ i.title }}</b><small>{{ i.rel }}</small>
+      <small>{{ i.plays }} plays · Last played: {{ i.played }}</small>
+      <small>{{ i.size_h }} · {{ i.codec }} · Save about {{ i.saving }}</small></div>
+      <button class="btn" name="one" value="{{ i.rel }}" formnovalidate {% if read_only %}disabled{% endif %}>Shrink</button>
+    </article>
+    {% endfor %}
+  </form>
+  {% elif refreshed %}<p>No candidates. Check your mappings in Options or refresh later.</p>{% endif %}
+</main>
+</body></html>
