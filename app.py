@@ -852,7 +852,8 @@ def video_info():
         path = safe_path(request.args.get("path", ""))
         if not path.is_file() or not media.is_video(path):
             raise ValueError("Not a video")
-        return jsonify(ok=True, specs=media.specs(media.probe(path, timeout=30), path))
+        info = media.probe_hdr(path, media.probe(path, timeout=30), timeout=15)
+        return jsonify(ok=True, specs=media.specs(info, path))
     except (ValueError, OSError, subprocess.TimeoutExpired):
         return jsonify(ok=False, error="Couldn't read this video's details."), 400
 

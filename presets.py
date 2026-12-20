@@ -20,17 +20,25 @@ DEFAULT_SPEED = {"x265": "medium", "av1": "7"}
 CRF_RANGE = {"x265": (0, 51), "av1": (0, 63)}
 HEIGHTS = (0, 2160, 1440, 1080, 720, 480)   # 0: keep the resolution
 AUDIO = {"keep": "Keep as is", "aac": "AAC stereo"}
+ENCODERS = {"auto": "Automatic", "cpu": "CPU only", "gpu": "GPU only"}
+TUNES = {"": "None", "grain": "Film grain"}
 MAX_CUSTOM = 50
 
 
-def _builtin(pid, name, codec, crf, height=0, audio="keep"):
+def _builtin(pid, name, codec, crf, height=0, audio="keep", speed=None,
+             encoder="auto", tune="", check_quality=False, skip_low_bitrate=False,
+             keep_hdr10=False):
     return {"id": pid, "name": name, "builtin": True, "codec": codec, "crf": crf,
-            "speed": DEFAULT_SPEED[codec], "height": height, "audio": audio, "skip_same": True}
+            "speed": speed or DEFAULT_SPEED[codec], "height": height, "audio": audio,
+            "skip_same": True, "encoder": encoder, "tune": tune, "check_quality": check_quality,
+            "skip_low_bitrate": skip_low_bitrate, "keep_hdr10": keep_hdr10}
 
 
 BUILTIN = [
     _builtin("x265-balanced", "x265 · Balanced", "x265", 26),
     _builtin("x265-high", "x265 · Higher quality", "x265", 22),
+    _builtin("x265-keep-quality", "x265 · Keep quality", "x265", 18,
+             speed="slow", encoder="cpu", check_quality=True, skip_low_bitrate=True, keep_hdr10=True),
     _builtin("x265-small", "x265 · Smaller files", "x265", 30),
     _builtin("x265-720p", "x265 · 720p for phones and tablets", "x265", 28, 720, "aac"),
     _builtin("av1-balanced", "AV1 · Balanced", "av1", 35),
@@ -38,6 +46,12 @@ BUILTIN = [
     _builtin("av1-small", "AV1 · Smaller files", "av1", 40),
 ]
 DEFAULT_ID = "x265-balanced"
+
+
+def _bool(raw, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    return raw is True or str(raw).strip().lower() in ("1", "true", "on", "yes")
 
 
 def validate(raw: dict) -> dict:
@@ -69,10 +83,56 @@ def validate(raw: dict) -> dict:
     audio = raw.get("audio") or "keep"
     if audio not in AUDIO:
         raise ValueError("Unknown audio choice.")
-    skip = raw.get("skip_same", True)
-    skip_same = skip is True or str(skip).lower() in ("1", "true", "on", "yes")
+    skip_same = _bool(raw.get("skip_same"), True)
+    encoder = str(raw.get("encoder") or "auto").strip().lower()
+    if encoder not in ENCODERS:
+        raise ValueError("Unknown encoder choice.")
+    tune = str(raw.get("tune") or "").strip().lower()
+    if tune not in TUNES:
+        raise ValueError("Unknown film grain choice.")
+    if codec != "x265":
+        tune = ""
+    if tune and encoder == "gpu":
+        raise ValueError("Film grain only works on the CPU.")
+    check_quality = _bool(raw.get("check_quality"), False)
+    skip_low_bitrate = _bool(raw.get("skip_low_bitrate"), False)
+    keep_hdr10 = _bool(raw.get("keep_hdr10"), False) if codec == "x265" else False
     return {"name": name, "codec": codec, "crf": crf, "speed": speed, "height": height, "audio": audio,
-            "skip_same": skip_same}
+            "skip_same": skip_same, "encoder": encoder, "tune": tune, "check_quality": check_quality,
+            "skip_low_bitrate": skip_low_bitrate, "keep_hdr10": keep_hdr10}
+
+
+def is_quality_sensitive(preset: dict) -> bool:
+    """Whether 'auto' should avoid VAAPI CQP because the preset checks picture quality or keeps film grain.
+
+    Saved presets without these flags keep main's behaviour on VAAPI, NVENC and QSV.
+    NVENC and QSV are unaffected under 'auto'; choose 'GPU only' to explicitly force VAAPI.
+    """
+    return bool(preset.get("check_quality") or preset.get("tune"))
+
+
+def resolve_encoder(preset: dict, hw_setting: str, hw_caps: dict | None) -> tuple[dict | None, str]:
+    """Choose the hardware encoder dict (or None for CPU) and a short log label.
+
+    Raises ValueError if the preset requires GPU encoding but none can be used.
+    """
+    choice = preset.get("encoder", "auto")
+    chip = (hw_caps or {}).get(preset["codec"])
+    if choice == "cpu":
+        return None, "the CPU (CPU only)"
+    if choice == "gpu":
+        if hw_setting == "off":
+            raise ValueError("this preset needs a graphics chip, but hardware encoding is turned off in Options")
+        if not chip:
+            raise ValueError(f"this preset needs a graphics chip, but none can encode {CODECS[preset['codec']]}")
+        return chip, f"{chip['name']} ({chip['encoder']}, GPU only)"
+    if hw_setting != "auto":
+        return None, "the CPU"
+    if not chip:
+        return None, "the CPU"
+    if chip.get("api") == "vaapi" and is_quality_sensitive(preset):
+        return None, "the CPU (preset avoids VAAPI CQP; pick GPU only to force a graphics chip)"
+    return chip, f"{chip['name']} ({chip['encoder']})"
 
 
 def custom() -> list[dict]:
@@ -145,9 +205,21 @@ def describe(p: dict) -> str:
     """What a preset does, in a few words."""
     speed = p["speed"] if p["codec"] == "x265" else f"preset {p['speed']}"
     parts = [CODECS[p["codec"]], f"quality {p['crf']}", speed]
+    if p.get("tune") == "grain":
+        parts.append("film grain")
     if p["height"]:
         parts.append(f"{p['height']}p at most")
     parts.append("AAC stereo audio" if p["audio"] == "aac" else "audio kept")
+    if p.get("encoder") == "cpu":
+        parts.append("CPU only")
+    elif p.get("encoder") == "gpu":
+        parts.append("GPU only")
+    if p.get("keep_hdr10"):
+        parts.append("keeps HDR10")
+    if p.get("check_quality"):
+        parts.append("quality check")
+    if p.get("skip_low_bitrate"):
+        parts.append("skips low bitrate")
     if not p["skip_same"]:
         parts.append("re-encodes videos already in this codec")
     return ", ".join(parts)

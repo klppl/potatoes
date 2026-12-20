@@ -240,7 +240,7 @@
       <p class="note" id="potato-summary"></p>
       <label class="numopt"><span><b>Minimum saving</b><small>Keep the original unless the new file is at least this much smaller</small></span>
         <span class="num"><input type="number" name="min_saving" min="0" max="90" step="1" inputmode="decimal" required><em>%</em></span></label>
-      <p class="note">In the work folder, {{ 'one video at a time' if options | selectattr('option.key', 'equalto', 'shrink_jobs') | map(attribute='value') | first == 1 else 'several videos at a time' }}. Each original stays in place until its smaller version is ready, then goes to the trash as “name.old” for {{ delay_text }}. HDR videos are skipped. Presets, processors and priority are in Options.</p>
+      <p class="note">In the work folder, {{ 'one video at a time' if options | selectattr('option.key', 'equalto', 'shrink_jobs') | map(attribute='value') | first == 1 else 'several videos at a time' }}. Each original stays in place until its smaller version is ready, then goes to the trash as “name.old” for {{ delay_text }}. Dolby Vision, HDR10+ and HLG videos are skipped; HDR10 is kept only by presets that turn on Keep HDR10 (CPU x265). Presets, processors and priority are in Options.</p>
       <p class="note err" id="potato-error" hidden></p>
       <div class="row2">
         <button class="btn" type="button" data-close>Cancel</button>
@@ -332,9 +332,23 @@
           <option value="keep">Keep as is</option>
           <option value="aac">AAC stereo (smaller)</option>
         </select></label>
+      <label class="field"><span>Encoder</span>
+        <select name="encoder">
+          <option value="auto">Automatic</option>
+          <option value="cpu">CPU only</option>
+          <option value="gpu">GPU only</option>
+        </select></label>
+      <label class="switch" id="pe-grain-row"><span><b>Film grain</b><small>Keeps natural grain on the CPU. Better for grainy films, makes bigger files.</small></span>
+        <input type="checkbox" name="tune" value="grain"><i aria-hidden="true"></i></label>
+      <label class="switch" id="pe-hdr10-row"><span><b>Keep HDR10</b><small>Keeps HDR10 colours on CPU x265. Dolby Vision, HDR10+ and HLG are still skipped.</small></span>
+        <input type="checkbox" name="keep_hdr10" value="1"><i aria-hidden="true"></i></label>
+      <label class="switch"><span><b>Check picture quality after shrinking</b><small>Compares the new video against the original and keeps the original if quality drops too much. Slow.</small></span>
+        <input type="checkbox" name="check_quality" value="1"><i aria-hidden="true"></i></label>
+      <label class="switch"><span><b>Skip videos whose bitrate is already low</b><small>Uses the per-resolution limits in Options, unless shrinking to a smaller resolution.</small></span>
+        <input type="checkbox" name="skip_low_bitrate" value="1"><i aria-hidden="true"></i></label>
       <label class="switch"><span><b>Skip videos already in this codec</b><small>Unless they’re bigger than the resolution above</small></span>
         <input type="checkbox" name="skip_same" value="1"><i aria-hidden="true"></i></label>
-      <p class="note">Quality is the encoder’s CRF: lower looks better and makes bigger files. A slower speed makes smaller files at the same quality, but takes longer.</p>
+      <p class="note">Quality is the encoder’s CRF: lower looks better and makes bigger files. A slower speed makes smaller files at the same quality, but takes longer. Automatic encoder follows Options, except presets with film grain or a picture quality check avoid VAAPI graphics chips.</p>
       <p class="note err" id="pe-error" hidden></p>
       <div class="row2">
         <button class="btn" type="button" data-close>Cancel</button>
@@ -940,11 +954,11 @@
     const pqDlg = $('#potato-queue'), pqList = $('#pq-list');
     const P_ACTIVE = ['pending', 'running', 'cancelling'];
     const STAGES = { copying: 'Copying to the work folder', encoding: 'Shrinking', checking: 'Checking the new file',
-      replacing: 'Putting it in place', waiting: 'Waiting for read-only mode to be turned off' };
+      verifying: 'Checking video quality', replacing: 'Putting it in place', waiting: 'Waiting for read-only mode to be turned off' };
     const pctText = (f) => Math.floor(f * 100) + '%';
     const runText = (it) => it.status === 'cancelling' ? 'Cancelling…'
       : (STAGES[it.stage] || 'Starting') + (it.stage && it.stage !== 'waiting' && it.stage !== 'checking' ? ' · ' + pctText(it.progress) : '')
-        + (it.stage === 'encoding' && it.speed ? ' · ' + it.speed : '');
+        + ((it.stage === 'encoding' || it.stage === 'verifying') && it.speed ? ' · ' + it.speed : '');
     let potatoCard = null, potatoTimer = null, potatoItems = [];
     const potatoStart = Date.now() / 1000;
     const potatoPost = async (url, fields) => { const r = await post(url, fields); if (r && !r.ok && r.error) toast(r.error, 'error'); watchPotato(); };
@@ -965,7 +979,7 @@
           st.textContent = runText(it); st.classList.add('busy');
           const bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = '<span></span>';
           bar.firstChild.style.width = (it.progress * 100).toFixed(1) + '%';
-          if (it.stage === 'encoding' || it.stage === 'copying' || it.stage === 'replacing') li.querySelector('.t').append(bar);
+          if (it.stage === 'encoding' || it.stage === 'copying' || it.stage === 'verifying' || it.stage === 'replacing') li.querySelector('.t').append(bar);
         } else if (it.status === 'pending') {
           st.textContent = it.note || 'Waiting';
         } else {
@@ -1072,6 +1086,15 @@
     const CRF = { x265: { min: 0, max: 51, def: 26, hint: '0–51, 22–30 is typical' }, av1: { min: 0, max: 63, def: 35, hint: '0–63, 30–40 is typical' } };
     const speedLabel = (codec, v) => codec === 'x265' ? v + (v === 'medium' ? ' (default)' : '')
       : v + (v === '7' ? ' (default)' : v === '0' ? ' (slowest)' : v === '13' ? ' (fastest)' : '');
+    const updateX265Rows = () => {
+      const x265Cpu = peForm.elements.codec.value === 'x265' && peForm.elements.encoder.value !== 'gpu';
+      $('#pe-grain-row').hidden = !x265Cpu;
+      peForm.elements.tune.disabled = !x265Cpu;
+      if (!x265Cpu) peForm.elements.tune.checked = false;
+      $('#pe-hdr10-row').hidden = !x265Cpu;
+      peForm.elements.keep_hdr10.disabled = !x265Cpu;
+      if (!x265Cpu) peForm.elements.keep_hdr10.checked = false;
+    };
     const setCodec = (codec, speed, crf) => {
       const sp = peForm.elements.speed;
       sp.replaceChildren(...SPEEDS[codec].map((v) => new Option(speedLabel(codec, v), v)));
@@ -1079,8 +1102,10 @@
       const c = CRF[codec], field = peForm.elements.crf;
       field.min = c.min; field.max = c.max; $('#pe-crf-hint').textContent = c.hint;
       field.value = crf ?? c.def;
+      updateX265Rows();
     };
     peForm.elements.codec.addEventListener('change', () => setCodec(peForm.elements.codec.value));
+    peForm.elements.encoder.addEventListener('change', updateX265Rows);
     const freeName = (name) => {
       const taken = new Set(PRESETS.map((p) => p.name.toLowerCase()));
       const base = name.slice(0, 52) + ' copy';
@@ -1094,8 +1119,14 @@
       const f = peForm.elements;
       f.id.value = copy ? '' : p.id;
       f.name.value = copy ? freeName(p.name) : p.name;
-      f.codec.value = p.codec; setCodec(p.codec, p.speed, p.crf);
+      f.codec.value = p.codec;
+      f.encoder.value = p.encoder || 'auto';
+      setCodec(p.codec, p.speed, p.crf);
       f.height.value = String(p.height); f.audio.value = p.audio; f.skip_same.checked = p.skip_same;
+      f.tune.checked = p.tune === 'grain' && !f.tune.disabled;
+      f.keep_hdr10.checked = !!p.keep_hdr10 && !f.keep_hdr10.disabled;
+      f.check_quality.checked = !!p.check_quality;
+      f.skip_low_bitrate.checked = !!p.skip_low_bitrate;
       peDlg.showModal(); peDlg.focus();
     };
     const presetsChanged = (r) => {
@@ -1141,7 +1172,12 @@
       if (!f.name.value.trim()) { peErr.textContent = 'Give the preset a name.'; peErr.hidden = false; f.name.focus(); return; }
       if (!f.crf.checkValidity()) { peErr.textContent = `Quality: use ${f.crf.min} to ${f.crf.max}.`; peErr.hidden = false; f.crf.focus(); return; }
       const fields = { name: f.name.value, codec: f.codec.value, crf: f.crf.value, speed: f.speed.value,
-        height: f.height.value, audio: f.audio.value, skip_same: f.skip_same.checked ? '1' : '0' };
+        height: f.height.value, audio: f.audio.value, encoder: f.encoder.value,
+        tune: f.tune.checked && !f.tune.disabled ? 'grain' : '',
+        keep_hdr10: f.keep_hdr10.checked && !f.keep_hdr10.disabled ? '1' : '0',
+        check_quality: f.check_quality.checked ? '1' : '0',
+        skip_low_bitrate: f.skip_low_bitrate.checked ? '1' : '0',
+        skip_same: f.skip_same.checked ? '1' : '0' };
       if (f.id.value) fields.id = f.id.value;
       const r = await post({{ url_for('save_preset') | tojson }}, fields);
       if (!r) return;

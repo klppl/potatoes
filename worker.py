@@ -448,21 +448,36 @@ def copy_file(src: Path, dest: Path, report) -> None:
         os.fsync(fout.fileno())
 
 
-def encode(cmd: list[str], seconds: float, progress: ShrinkProgress) -> None:
-    """Run ffmpeg on the CPUs and at the priority set in Options, following its progress.
-    Cancelling stops it."""
+def _ffmpeg_limit():
     cpus, nice = settings.shrink_cpus(), settings.shrink_nice()
 
     def limit():
-        if cpus:
+        if cpus and hasattr(os, "sched_setaffinity"):
             os.sched_setaffinity(0, cpus)
         if nice:
             os.nice(nice)
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=limit)
+    return limit
+
+
+def _run_ffmpeg(cmd: list[str], seconds: float, progress: ShrinkProgress, stage: str,
+                timeout: float | None = None) -> str:
+    """Run an ffmpeg command reporting progress on stdout, returning stderr text. Cancelling stops it."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            preexec_fn=_ffmpeg_limit())
     errors: list[str] = []
     reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)
     reader.start()
+    timed_out = threading.Event()
+    timer = None
+    if timeout is not None:
+        def on_timeout():
+            timed_out.set()
+            _stop_procs([proc])
+
+        timer = threading.Timer(max(timeout, 0.0), on_timeout)
+        timer.daemon = True
+        timer.start()
     position, speed = 0.0, None
     try:
         for line in proc.stdout:
@@ -472,19 +487,171 @@ def encode(cmd: list[str], seconds: float, progress: ShrinkProgress) -> None:
             elif key == "speed" and value not in ("N/A", ""):
                 speed = value
             elif key == "progress":
-                progress.update("encoding", position / seconds if seconds else 0, speed)
+                progress.update(stage, position / seconds if seconds else 0, speed)
         proc.wait()
     except BaseException:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        _stop_procs([proc])
         raise
+    finally:
+        if timer is not None:
+            timer.cancel()
     reader.join(timeout=5)
+    if timed_out.is_set():
+        raise ValueError("picture quality check timed out")
+    stderr_text = "".join(errors)
     if proc.returncode != 0:
         last = [e.strip() for e in errors if e.strip()]
         raise ValueError("ffmpeg stopped: " + (last[-1] if last else f"exit code {proc.returncode}"))
+    return stderr_text
+
+
+def encode(cmd: list[str], seconds: float, progress: ShrinkProgress) -> None:
+    """Run ffmpeg on the CPUs and at the priority set in Options, following its progress.
+    Cancelling stops it."""
+    _run_ffmpeg(cmd, seconds, progress, "encoding")
+
+
+def _stop_procs(procs: list[subprocess.Popen]) -> None:
+    """Terminate and reap any child processes that are still running."""
+    for p in procs:
+        if p.poll() is None:
+            try:
+                p.terminate()
+            except OSError:
+                pass
+    for p in procs:
+        if p.poll() is None:
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    p.kill()
+                    p.wait(timeout=5)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+
+
+def _run_vmaf_cli(ref: Path, dist: Path, ref_info: dict, dist_info: dict, jobdir: Path,
+                  seconds: float, progress: ShrinkProgress, threads: int,
+                  timeout: float | None = None) -> float:
+    """Run Netflix's standalone vmaf CLI over two Y4M FIFOs, cleaning up FIFOs on every exit path."""
+    ref_fifo = jobdir / "ref.y4m"
+    dist_fifo = jobdir / "dist.y4m"
+    log_path = jobdir / "vmaf.json"
+    for p in (ref_fifo, dist_fifo, log_path):
+        p.unlink(missing_ok=True)
+    os.mkfifo(ref_fifo)
+    os.mkfifo(dist_fifo)
+
+    ref_cmd, dist_cmd, vmaf_cmd = media.vmaf_y4m_commands(
+        ref, dist, ref_info, dist_info, ref_fifo, dist_fifo, log_path, threads=threads)
+    limit = _ffmpeg_limit()
+    deadline = time.monotonic() + (timeout if timeout is not None else max(600.0, seconds * 12.0))
+    procs: list[subprocess.Popen] = []
+    ref_errs: list[str] = []
+    dist_errs: list[str] = []
+    vmaf_errs: list[str] = []
+    state = {"pos": 0.0, "speed": None}
+
+    def read_progress(stream):
+        for line in stream:
+            key, _, value = line.strip().partition("=")
+            if key == "out_time_us" and value.isdigit():
+                state["pos"] = int(value) / 1e6
+            elif key == "speed" and value not in ("N/A", ""):
+                state["speed"] = value
+
+    try:
+        ref_proc = subprocess.Popen(ref_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                    text=True, preexec_fn=limit)
+        procs.append(ref_proc)
+        dist_proc = subprocess.Popen(dist_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True, preexec_fn=limit)
+        procs.append(dist_proc)
+        vmaf_proc = subprocess.Popen(vmaf_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                     text=True, preexec_fn=limit)
+        procs.append(vmaf_proc)
+
+        threads_io = [
+            threading.Thread(target=read_progress, args=(dist_proc.stdout,), daemon=True),
+            threading.Thread(target=lambda: ref_errs.extend(ref_proc.stderr), daemon=True),
+            threading.Thread(target=lambda: dist_errs.extend(dist_proc.stderr), daemon=True),
+            threading.Thread(target=lambda: vmaf_errs.extend(vmaf_proc.stderr), daemon=True),
+        ]
+        for t in threads_io:
+            t.start()
+
+        while True:
+            progress.update("verifying", state["pos"] / seconds if seconds else 0, state["speed"])
+            if time.monotonic() > deadline:
+                raise ValueError("VMAF quality check timed out")
+            if vmaf_proc.poll() is not None:
+                break
+            if (ref_proc.poll() not in (None, 0)) or (dist_proc.poll() not in (None, 0)):
+                break
+            time.sleep(0.25)
+
+        vmaf_stopped = vmaf_proc.poll() is None
+        if vmaf_proc.poll() == 0:
+            for p in (ref_proc, dist_proc):
+                if p.poll() is None:
+                    try:
+                        p.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        pass
+        _stop_procs(procs)
+        for t in threads_io:
+            t.join(timeout=2)
+
+        if vmaf_proc.returncode != 0 and not (vmaf_stopped and vmaf_proc.returncode < 0):
+            last = [e.strip() for e in vmaf_errs if e.strip()]
+            raise ValueError("vmaf stopped: " + (last[-1] if last else f"exit code {vmaf_proc.returncode}"))
+        if ref_proc.returncode != 0:
+            last = [e.strip() for e in ref_errs if e.strip()]
+            raise ValueError("ffmpeg (reference) stopped: " + (last[-1] if last else f"exit code {ref_proc.returncode}"))
+        if dist_proc.returncode != 0:
+            last = [e.strip() for e in dist_errs if e.strip()]
+            raise ValueError("ffmpeg (encoded) stopped: " + (last[-1] if last else f"exit code {dist_proc.returncode}"))
+        if vmaf_proc.returncode != 0:
+            last = [e.strip() for e in vmaf_errs if e.strip()]
+            raise ValueError("vmaf stopped: " + (last[-1] if last else f"exit code {vmaf_proc.returncode}"))
+        if not log_path.is_file():
+            raise ValueError("vmaf finished without writing a score")
+        return media.parse_vmaf_score(log_path.read_text(encoding="utf-8"))
+    finally:
+        _stop_procs(procs)
+        for p in (ref_fifo, dist_fifo, log_path):
+            p.unlink(missing_ok=True)
+
+
+def check_quality(ref: Path, dist: Path, ref_info: dict, dist_info: dict, jobdir: Path,
+                  seconds: float, progress: ShrinkProgress) -> tuple[float | None, str, str | None]:
+    """Measure VMAF of dist against ref. Returns (score, metric_label, skip_reason).
+
+    Uses ffmpeg's libvmaf filter when available, otherwise Netflix's standalone vmaf CLI.
+    If neither is installed, returns a skip reason so the original file is never replaced.
+    """
+    cpus = settings.shrink_cpus()
+    threads = len(cpus) if cpus else len(settings.AVAILABLE_CPUS)
+    vmaf_timeout = max(600.0, seconds * 12.0)
+    if media.has_libvmaf():
+        log_path = jobdir / "vmaf.json"
+        progress.update("verifying", 0, force=True)
+        try:
+            cmd = media.vmaf_command(ref, dist, ref_info, dist_info, log_path, threads=threads)
+            stderr_text = _run_ffmpeg(cmd, seconds, progress, "verifying", timeout=vmaf_timeout)
+            raw = log_path.read_text(encoding="utf-8") if log_path.is_file() else stderr_text
+            return media.parse_vmaf_score(raw), "VMAF", None
+        finally:
+            log_path.unlink(missing_ok=True)
+    if media.has_vmaf_cli():
+        progress.update("verifying", 0, force=True)
+        score = _run_vmaf_cli(ref, dist, ref_info, dist_info, jobdir, seconds, progress, threads,
+                              timeout=vmaf_timeout)
+        return score, "VMAF", None
+    return (None, "VMAF",
+            "Quality check couldn't run: neither ffmpeg libvmaf nor the vmaf tool is installed. "
+            "The original was kept.")
 
 
 def rel_of(path: Path) -> str:
@@ -553,20 +720,19 @@ def run_shrink(job) -> None:
             conn.execute("UPDATE shrinks SET src_size = ?, started_at = ? WHERE id = ?",
                          (before.st_size, int(time.time()), shrink_id))
         cpus = settings.shrink_cpus()
-        hw = None
-        if settings.get("shrink_hardware") == "auto":
-            hw = (hardware.load() or {}).get(opts["codec"])
+        hw, hw_label = presets.resolve_encoder(opts, settings.get("shrink_hardware"), hardware.load())
         log(f"shrinking {src_rel} ({human(before.st_size)}) with {opts['name']}: {presets.describe(opts)}; "
-            f"at least {min_saving:g}% smaller; on {hw['name'] + ' (' + hw['encoder'] + ')' if hw else 'the CPU'}; "
+            f"at least {min_saving:g}% smaller; on {hw_label}; "
             f"CPUs {settings.cpu_text(cpus) if cpus else 'all'}, "
             f"priority {settings.PRIORITIES[settings.get('shrink_priority')][0].lower()}")
 
         jobdir = Path(tempfile.mkdtemp(prefix=f"potato-{shrink_id}-", dir=media.WORK))  # always a new folder
+        (jobdir / ".potato-job").touch()
         work_src = jobdir / ("source" + src.suffix.lower())
         progress.update("copying", 0, force=True)
         copy_file(src, work_src, lambda f: progress.update("copying", f))
-        info = media.probe(work_src)
-        reason = media.skip_reason(info, opts)
+        info = media.probe_hdr(work_src, media.probe(work_src))
+        reason = media.skip_reason(info, opts, hw=hw, min_bitrates=settings.shrink_min_bitrates())
         if reason:
             with db.connect() as conn:
                 finish_shrink(conn, shrink_id, "skipped", reason)
@@ -579,7 +745,7 @@ def run_shrink(job) -> None:
         try:
             encode(media.command(info, work_src, work_out, opts, hw), media.duration(info), progress)
         except ValueError as exc:
-            if not hw:
+            if not hw or opts.get("encoder") == "gpu":
                 raise
             # The graphics chip couldn't do this one (an unusual format, say): do it on the CPU.
             log(f"{hw['name']} couldn't shrink {src_rel} ({exc}); doing it on the CPU instead")
@@ -588,7 +754,8 @@ def run_shrink(job) -> None:
             progress.update("encoding", 0, force=True)
             encode(media.command(info, work_src, work_out, opts), media.duration(info), progress)
         progress.update("checking", 0, force=True)
-        media.check_output(info, media.probe(work_out))
+        out_info = media.probe(work_out)
+        media.check_output(info, out_info)
         new_size = work_out.stat().st_size
         if new_size > before.st_size * (1 - min_saving / 100):
             note = (f"Not worth it: the new file would be {human(new_size)}, "
@@ -598,6 +765,25 @@ def run_shrink(job) -> None:
                 finish_shrink(conn, shrink_id, "skipped", note, new_size=new_size)
             log(f"skipped shrinking {src_rel}: {note}")
             return
+
+        quality_note = ""
+        if opts.get("check_quality"):
+            min_vmaf = float(settings.get("shrink_min_vmaf"))
+            score, metric, skip_msg = check_quality(work_src, work_out, info, out_info, jobdir,
+                                                    media.duration(info), progress)
+            if skip_msg:
+                with db.connect() as conn:
+                    finish_shrink(conn, shrink_id, "skipped", skip_msg, new_size=new_size)
+                log(f"skipped shrinking {src_rel}: {skip_msg}")
+                return
+            if score is None or score < min_vmaf:
+                note = (f"Quality too low: {metric} {score:.1f} (minimum is {min_vmaf:g}). "
+                        "The original was kept.")
+                with db.connect() as conn:
+                    finish_shrink(conn, shrink_id, "skipped", note, new_size=new_size)
+                log(f"skipped shrinking {src_rel}: {note}")
+                return
+            quality_note = f", {metric} {score:.1f}"
 
         while settings.get("read_only"):  # don't swap files while read-only mode is on
             progress.update("waiting", 0, force=True)
@@ -628,7 +814,8 @@ def run_shrink(job) -> None:
         temp = None
         saved = percent_saved(before.st_size, new_size)
         note = (f"Saved {saved}: {human(before.st_size)} → {human(new_size)}"
-                + (f", on {hw['name']}" if hw else "") + f". The original is in the trash as “{old.name}”.")
+                + (f", on {hw['name']}" if hw else "") + quality_note
+                + f". The original is in the trash as “{old.name}”.")
         with db.connect() as conn:
             db.mark(rel_of(old), False, before.st_size, int(before.st_mtime), settings.delete_delay(), conn)
             # Keep auto mode from encoding the result again after the job history expires.
@@ -636,7 +823,7 @@ def run_shrink(job) -> None:
                          (rel_of(final), new_size, output_mtime))
             finish_shrink(conn, shrink_id, "done", note, new_size=new_size)
         renamed = f" → {final.name}" if final.name != src.name else ""
-        log(f"shrank {src_rel}{renamed}: {human(before.st_size)} → {human(new_size)} (saved {saved}); "
+        log(f"shrank {src_rel}{renamed}: {human(before.st_size)} → {human(new_size)} (saved {saved}{quality_note}); "
             f"the original is in the trash as {old.name}")
     except Cancelled:
         with db.connect() as conn:
@@ -663,8 +850,16 @@ def run_shrink(job) -> None:
 
 def is_jobdir(path: Path) -> bool:
     """Whether a folder in the work folder is one run_shrink() made: by its name and what's in it."""
-    return (re.fullmatch(r"potato-\d+(-\w+)?", path.name) is not None and is_real_dir(path)
-            and all(p.stem in ("source", "new") and not is_real_dir(p) for p in path.iterdir()))
+    if re.fullmatch(r"potato-\d+(-\w+)?", path.name) is None or not is_real_dir(path):
+        return False
+    entries = list(path.iterdir())
+    if any(is_real_dir(p) for p in entries):
+        return False
+    names = {p.name for p in entries}
+    if ".potato-job" in names:
+        allowed_vmaf = {"vmaf.json", "ref.y4m", "dist.y4m", ".potato-job"}
+        return all(p.stem in ("source", "new") or p.name in allowed_vmaf for p in entries)
+    return all(p.stem in ("source", "new") for p in entries)
 
 
 def recover_shrinks() -> None:
