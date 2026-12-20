@@ -21,6 +21,7 @@ import db
 import hardware
 import media
 import presets
+import figures
 import settings
 import tautulli
 import volumes
@@ -1157,6 +1158,18 @@ LOG_SOURCES = ("worker", "web", "system")
 @app.route("/log")
 def log_page():
     return render_template("log.html")
+
+
+@app.route("/stats")
+def stats_page():
+    """Statistics: how much space potato saved, and where."""
+    config, _ = settings.tautulli_config()
+    candidates = None
+    if tautulli.configured(config):
+        state, items = tautulli.snapshot(config)
+        candidates = items if state["refreshed"] else None
+    data = figures.compute(db.history(), db.stats(), candidates=candidates)
+    return render_template("stats.html", s=data, size=human_size, duration=figures.duration)
 
 
 @app.route("/log/data")

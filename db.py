@@ -3,7 +3,10 @@
 The web app only adds and removes marks here. worker.py is the only code that
 deletes files or folders on disk.
 """
+import json
 import os
+import posixpath
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -89,6 +92,26 @@ CREATE TABLE IF NOT EXISTS stats (
     key TEXT PRIMARY KEY,
     value INTEGER NOT NULL
 );
+-- One short line per video potato finished with, for the Statistics page. Written in the same
+-- transaction as the totals above, and never trimmed by "Keep history for".
+CREATE TABLE IF NOT EXISTS shrink_history (
+    id INTEGER PRIMARY KEY,
+    finished_at INTEGER NOT NULL,
+    status TEXT NOT NULL,            -- done | skipped | failed | cancelled
+    library TEXT NOT NULL,           -- the library folder under DATA_ROOT, such as "Movies" or "media/TV"
+    name TEXT NOT NULL,              -- the video's file name
+    src_size INTEGER NOT NULL DEFAULT 0,
+    new_size INTEGER,
+    codec TEXT,                      -- the original's video codec, as ffprobe names it (h264, hevc...)
+    height INTEGER,
+    preset TEXT,                     -- the preset's name
+    target TEXT,                     -- the preset's codec: x265 | av1
+    encoder TEXT,                    -- gpu | cpu
+    seconds INTEGER,                 -- from start to finish
+    vmaf REAL,                       -- the picture-quality score, when it was checked
+    reason TEXT                      -- skipped or failed: why, in a few words
+);
+CREATE INDEX IF NOT EXISTS shrink_history_by_time ON shrink_history (finished_at);
 """
 # Filled in once per database. For one made before the stats table existed, the start is the
 # oldest time found in it, and the totals count the shrinks it still lists.
@@ -121,6 +144,7 @@ def connect() -> sqlite3.Connection:
     if not _started:
         conn.execute("INSERT OR IGNORE INTO tautulli_cache (id) VALUES (1)")
         conn.executescript(STATS_START)
+        backfill_history(conn)
         _started = True
     return conn
 
@@ -159,6 +183,91 @@ def count_shrink(conn: sqlite3.Connection, shrink_id: int) -> None:
     conn.execute("""UPDATE stats SET value = value + (SELECT MAX(src_size - COALESCE(new_size, src_size), 0)
                     FROM shrinks WHERE id = ?) WHERE key = 'saved_bytes'""", (shrink_id,))
     conn.execute("UPDATE stats SET value = value + 1 WHERE key = 'shrunk_count'")
+
+
+FINISHED = ("done", "skipped", "failed", "cancelled")
+
+
+def library_of(rel: str) -> str:
+    """The library a video belongs to: the first folder under DATA_ROOT ("Movies"), or the first two
+    when the first holds several libraries ("media/Movies"). The second folder counts as a title, not
+    a library, when it has a year in its name, holds a Season folder, or is named like the video."""
+    parts = rel.split("/")
+    if len(parts) < 3:
+        return parts[0] if len(parts) == 2 else ""
+    second, stem = parts[1], posixpath.splitext(parts[-1])[0]
+    title = (re.search(r"\b(19|20)\d{2}\b", second)
+             or (len(parts) > 3 and re.match(r"(season|series|specials)\b", parts[2], re.IGNORECASE))
+             or stem == second or stem.startswith(second + " "))
+    return parts[0] if title else "/".join(parts[:2])
+
+
+def short_reason(status: str, note: str | None) -> str | None:
+    """Why a video was skipped or failed, in a few words that repeat from video to video: without
+    sizes, numbers in brackets or paths."""
+    if status not in ("skipped", "failed") or not note:
+        return None
+    text = note.removeprefix("Couldn’t shrink it: ")
+    text = re.sub(r"\s*\([^)]*\)", "", text)            # "(1.2 Mb/s)", "(12 GB free...)"
+    text = re.sub(r"(?<!\S)/\S+", "…", text)             # a path, as in "Map a work folder to /work"
+    head, colon, _ = text.partition(": ")
+    text = head if colon else text
+    text = re.sub(r"\s*The original was (kept|left as it is)\.?$", "", text).strip()
+    return (text.rstrip(".") or "Unknown")[:120]
+
+
+def _preset(options: str | None) -> dict:
+    try:
+        preset = json.loads(options or "")["preset"]
+        return preset if isinstance(preset, dict) else {}
+    except (ValueError, KeyError, TypeError):
+        return {}
+
+
+def record_shrink(conn: sqlite3.Connection, shrink_id: int, facts: dict | None = None) -> None:
+    """Keep a finished shrink in the history, in the caller's transaction. facts: what the worker
+    learned on the way (codec, height, preset, encoder, vmaf)."""
+    row = conn.execute("SELECT * FROM shrinks WHERE id = ?", (shrink_id,)).fetchone()
+    if row is None or row["status"] not in FINISHED:
+        return
+    facts, preset = facts or {}, _preset(row["options"])
+    finished = row["finished_at"] or int(time.time())
+    conn.execute(
+        """INSERT INTO shrink_history (finished_at, status, library, name, src_size, new_size, codec, height,
+                                       preset, target, encoder, seconds, vmaf, reason)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (finished, row["status"], library_of(row["src"]), posixpath.basename(row["src"]), row["src_size"] or 0,
+         row["new_size"], facts.get("codec"), facts.get("height"), facts.get("preset") or preset.get("name"),
+         preset.get("codec"), facts.get("encoder"), finished - row["started_at"] if row["started_at"] else None,
+         facts.get("vmaf"), short_reason(row["status"], row["note"])))
+
+
+def backfill_history(conn: sqlite3.Connection) -> None:
+    """Once per database: copy the results the potato list still has into the history, so a database
+    made before the history existed shows them too. A waiting video that was cancelled doesn't count."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("SELECT 1 FROM stats WHERE key = 'history_backfilled'").fetchone() is None:
+            rows = conn.execute(
+                f"SELECT id, note FROM shrinks WHERE status IN ({','.join('?' * len(FINISHED))}) "
+                "AND NOT (status = 'cancelled' AND started_at IS NULL) ORDER BY finished_at, id", FINISHED).fetchall()
+            for row in rows:
+                note = row["note"] or ""
+                vmaf = re.search(r"\bVMAF (\d+(?:\.\d+)?)", note)
+                facts = {"vmaf": float(vmaf[1]) if vmaf else None}
+                if note.startswith(("Saved ", "Finished")):
+                    facts["encoder"] = "gpu" if re.search(r", on [^,.]+", note) else "cpu" if note.startswith("Saved ") else None
+                record_shrink(conn, row["id"], facts)
+            conn.execute("INSERT INTO stats (key, value) VALUES ('history_backfilled', ?)", (int(time.time()),))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
+
+def history() -> list[sqlite3.Row]:
+    with connect() as conn:
+        return conn.execute("SELECT * FROM shrink_history ORDER BY finished_at, id").fetchall()
 
 
 def stats() -> dict[str, int]:

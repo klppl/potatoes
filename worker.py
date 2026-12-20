@@ -677,12 +677,15 @@ def old_name(src: Path) -> Path:
         n += 1
 
 
-def finish_shrink(conn, shrink_id: int, status: str, note: str, **fields) -> None:
+def finish_shrink(conn, shrink_id: int, status: str, note: str, facts: dict | None = None, **fields) -> None:
+    """Record how a shrink ended, add it to the running totals and keep it in the history, all in
+    one transaction so the totals and the Statistics page can't disagree."""
     sets = "".join(f", {key} = ?" for key in fields)
     conn.execute(f"UPDATE shrinks SET status = ?, note = ?, finished_at = ?, stage = NULL, speed = NULL{sets} WHERE id = ?",
                  (status, note, int(time.time()), *fields.values(), shrink_id))
     if status == "done":
         db.count_shrink(conn, shrink_id)
+    db.record_shrink(conn, shrink_id, facts)
 
 
 def percent_saved(before: int, after: int) -> str:
@@ -694,8 +697,10 @@ def run_shrink(job) -> None:
     progress = ShrinkProgress(shrink_id)
     jobdir = temp = old = src = None
     swapped = False
+    facts: dict = {}   # for the history: codec, height, preset, encoder, vmaf
     try:
         opts, min_saving = presets.from_job(job["options"])
+        facts["preset"] = opts["name"]
         src = target_for(src_rel)
         if src.is_symlink() or not src.is_file():
             raise ValueError("it's no longer there")
@@ -721,6 +726,7 @@ def run_shrink(job) -> None:
                          (before.st_size, int(time.time()), shrink_id))
         cpus = settings.shrink_cpus()
         hw, hw_label = presets.resolve_encoder(opts, settings.get("shrink_hardware"), hardware.load())
+        facts["encoder"] = "gpu" if hw else "cpu"
         log(f"shrinking {src_rel} ({human(before.st_size)}) with {opts['name']}: {presets.describe(opts)}; "
             f"at least {min_saving:g}% smaller; on {hw_label}; "
             f"CPUs {settings.cpu_text(cpus) if cpus else 'all'}, "
@@ -732,10 +738,12 @@ def run_shrink(job) -> None:
         progress.update("copying", 0, force=True)
         copy_file(src, work_src, lambda f: progress.update("copying", f))
         info = media.probe_hdr(work_src, media.probe(work_src))
+        video = media.main_video(info) or {}
+        facts.update(codec=video.get("codec_name"), height=int(video.get("height") or 0) or None)
         reason = media.skip_reason(info, opts, hw=hw, min_bitrates=settings.shrink_min_bitrates())
         if reason:
             with db.connect() as conn:
-                finish_shrink(conn, shrink_id, "skipped", reason)
+                finish_shrink(conn, shrink_id, "skipped", reason, facts)
             log(f"skipped shrinking {src_rel}: {reason}")
             return
 
@@ -750,6 +758,7 @@ def run_shrink(job) -> None:
             # The graphics chip couldn't do this one (an unusual format, say): do it on the CPU.
             log(f"{hw['name']} couldn't shrink {src_rel} ({exc}); doing it on the CPU instead")
             hw = None
+            facts["encoder"] = "cpu"
             work_out.unlink(missing_ok=True)
             progress.update("encoding", 0, force=True)
             encode(media.command(info, work_src, work_out, opts), media.duration(info), progress)
@@ -762,7 +771,7 @@ def run_shrink(job) -> None:
                     + (f"only {percent_saved(before.st_size, new_size)} smaller." if new_size < before.st_size else "no smaller.")
                     + " The original was kept.")
             with db.connect() as conn:
-                finish_shrink(conn, shrink_id, "skipped", note, new_size=new_size)
+                finish_shrink(conn, shrink_id, "skipped", note, facts, new_size=new_size)
             log(f"skipped shrinking {src_rel}: {note}")
             return
 
@@ -771,16 +780,17 @@ def run_shrink(job) -> None:
             min_vmaf = float(settings.get("shrink_min_vmaf"))
             score, metric, skip_msg = check_quality(work_src, work_out, info, out_info, jobdir,
                                                     media.duration(info), progress)
+            facts["vmaf"] = score
             if skip_msg:
                 with db.connect() as conn:
-                    finish_shrink(conn, shrink_id, "skipped", skip_msg, new_size=new_size)
+                    finish_shrink(conn, shrink_id, "skipped", skip_msg, facts, new_size=new_size)
                 log(f"skipped shrinking {src_rel}: {skip_msg}")
                 return
             if score is None or score < min_vmaf:
                 note = (f"Quality too low: {metric} {score:.1f} (minimum is {min_vmaf:g}). "
                         "The original was kept.")
                 with db.connect() as conn:
-                    finish_shrink(conn, shrink_id, "skipped", note, new_size=new_size)
+                    finish_shrink(conn, shrink_id, "skipped", note, facts, new_size=new_size)
                 log(f"skipped shrinking {src_rel}: {note}")
                 return
             quality_note = f", {metric} {score:.1f}"
@@ -821,13 +831,13 @@ def run_shrink(job) -> None:
             # Keep auto mode from encoding the result again after the job history expires.
             conn.execute("INSERT OR REPLACE INTO tautulli_attempts VALUES (?, ?, ?)",
                          (rel_of(final), new_size, output_mtime))
-            finish_shrink(conn, shrink_id, "done", note, new_size=new_size)
+            finish_shrink(conn, shrink_id, "done", note, facts, new_size=new_size)
         renamed = f" → {final.name}" if final.name != src.name else ""
         log(f"shrank {src_rel}{renamed}: {human(before.st_size)} → {human(new_size)} (saved {saved}{quality_note}); "
             f"the original is in the trash as {old.name}")
     except Cancelled:
         with db.connect() as conn:
-            finish_shrink(conn, shrink_id, "cancelled", "Cancelled. The original was left as it is.")
+            finish_shrink(conn, shrink_id, "cancelled", "Cancelled. The original was left as it is.", facts)
         log(f"cancelled shrinking {src_rel}")
     except (OSError, ValueError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         if swapped and temp is not None and old is not None and src is not None:
@@ -837,7 +847,8 @@ def run_shrink(job) -> None:
                 log(f"could not put {old} back as {src}: {undo}")
         reason = getattr(exc, "strerror", None) or str(exc)
         with db.connect() as conn:
-            finish_shrink(conn, shrink_id, "failed", f"Couldn’t shrink it: {reason}. The original was left as it is.")
+            finish_shrink(conn, shrink_id, "failed", f"Couldn’t shrink it: {reason}. The original was left as it is.",
+                          facts)
         log(f"could not shrink {src_rel}: {reason}")
     finally:
         if temp is not None and (temp.exists() or temp.is_symlink()):

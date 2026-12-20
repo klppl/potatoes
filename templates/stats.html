@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Files">
+  <title>{% if dev %}Dev · {% endif %}Statistics · Files</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_v) }}">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-potato" viewBox="0 0 24 24"><path d="M8.5 4.2c3-1.6 7.4-1 9.6 1.6 2.3 2.7 2.4 7.3.4 10.6-2 3.3-6 4.7-9.4 3.5-3.4-1.2-5.6-4.6-5.3-8.1.2-3.2 1.9-6.1 4.7-7.6z"/><path d="M9 9.2h.01M14.5 8h.01M15.6 13.4h.01M10.2 14.6h.01"/></symbol>
+  </svg>
+
+  <header class="top">
+    <div class="wrap">
+      <div class="titlebar page">
+        <a class="btn icon" href="{{ url_for('index') }}" title="Back to files" aria-label="Back to files"><svg class="i"><use href="#i-back"/></svg></a>
+        <h1>Statistics</h1>
+        {% if dev %}<span class="chip dev" title="Test copy: no password">Dev</span>{% endif %}
+      </div>
+    </div>
+  </header>
+
+  {% set done = s.biggest|length %}
+  <main class="wrap stats">
+    {% if not s.count %}
+    <div class="empty">
+      <svg class="i" aria-hidden="true"><use href="#i-potato"/></svg>
+      <p><b>No videos shrunk yet.</b><br>Tap the potato button on a video or a folder to start. What potato saves shows up here.</p>
+    </div>
+    {% else %}
+    <section class="tiles" aria-label="Totals">
+      <div class="tile big"><small>Saved{% if s.since %} since {{ s.since.strftime('%b') }}&nbsp;{{ s.since.day }}, {{ s.since.year }}{% endif %}</small><b>{{ size(s.saved) }}</b></div>
+      <div class="tile"><small>Videos shrunk</small><b>{{ s.count }}</b></div>
+      {% if s.percent is not none %}<div class="tile"><small>Average saving</small><b>{{ s.percent }}%</b></div>{% endif %}
+    </section>
+    {% if s.earlier_count or s.earlier_saved %}
+    <p class="note">{{ size(s.earlier_saved) }} of this is from {{ s.earlier_count }} video{{ '' if s.earlier_count == 1 else 's' }} shrunk before potato kept details, so the lists below leave {{ 'it' if s.earlier_count == 1 else 'them' }} out.</p>
+    {% endif %}
+    {% endif %}
+
+    {% if s.estimate %}
+    <section class="card">
+      <h2>Still to save <span class="tag">Estimate</span></h2>
+      <p class="lead">About {{ size(s.estimate.saved) }}</p>
+      <p class="note">From the {{ s.estimate.count }} least-watched video{{ '' if s.estimate.count == 1 else 's' }} Tautulli found, guessing 35% smaller for H.264 and older formats and 10% for HEVC and AV1, as on the <a href="{{ url_for('least_watched') }}">Least watched</a> page. The real saving depends on the preset and the video.</p>
+    </section>
+    {% endif %}
+
+    {% if done == 1 %}
+    {% set one = s.biggest[0] %}
+    <section class="card">
+      <h2>So far</h2>
+      <ul class="bars plain"><li><span class="name">{{ one.name }}</span><span class="val">{{ size(one.before) }} → {{ size(one.after) }} · {{ one.percent }}% smaller</span></li></ul>
+      <p class="note">More shows up here as potato shrinks more videos: savings per month, per library and per preset.</p>
+    </section>
+    {% elif done > 1 %}
+    <section class="card">
+      <h2>Saved per month</h2>
+      {% if s.months_saved %}
+      <ul class="bars months">
+        {% for m in s.months %}
+        <li><span class="name">{{ m.label }}</span><span class="track"><i style="width: {{ m.width }}%"></i></span><span class="val">{{ size(m.saved) if m.saved else '–' }}</span></li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="note">Nothing in the last 12 months.</p>{% endif %}
+    </section>
+
+    {% for title, groups in [('Per library', s.libraries), ('Per codec', s.codecs), ('Per preset', s.presets)] %}
+    <section class="card">
+      <h2>{{ title }}</h2>
+      <ul class="bars plain">
+        {% for g in groups %}
+        <li><span class="name">{{ g.name }}<small>{{ g.count }} video{{ '' if g.count == 1 else 's' }} · {{ g.percent }}% smaller</small></span><span class="val">{{ size(g.saved) }}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+
+    <section class="card">
+      <h2>Biggest savings</h2>
+      <ol class="bars plain ranked">
+        {% for b in s.biggest %}
+        <li><span class="name">{{ b.name }}<small>{{ size(b.before) }} → {{ size(b.after) }} · {{ b.percent }}% smaller</small></span><span class="val">{{ size(b.saved) }}</span></li>
+        {% endfor %}
+      </ol>
+    </section>
+    {% endif %}
+
+    {% if s.skipped or s.failed or s.cancelled %}
+    <section class="card">
+      <h2>Left as they were</h2>
+      <p class="counts">
+        {% if s.skipped %}<span><b>{{ s.skipped }}</b> skipped</span>{% endif %}
+        {% if s.failed %}<span><b>{{ s.failed }}</b> failed</span>{% endif %}
+        {% if s.cancelled %}<span><b>{{ s.cancelled }}</b> cancelled</span>{% endif %}
+      </p>
+      {% if s.reasons %}
+      <h3>Most common reasons</h3>
+      <ul class="bars plain">
+        {% for r in s.reasons %}<li><span class="name">{{ r.text }}</span><span class="val">{{ r.count }}×</span></li>{% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    {% if s.seconds %}
+    <section class="card">
+      <h2>Time spent</h2>
+      <p class="lead">{{ duration(s.seconds) }}</p>
+      {% if s.per_gb.gpu is not none or s.per_gb.cpu is not none %}
+      <ul class="bars plain">
+        {% if s.per_gb.gpu is not none %}<li><span class="name">Graphics chip</span><span class="val">{{ duration(s.per_gb.gpu) }} per GB</span></li>{% endif %}
+        {% if s.per_gb.cpu is not none %}<li><span class="name">Processor</span><span class="val">{{ duration(s.per_gb.cpu) }} per GB</span></li>{% endif %}
+      </ul>
+      <p class="note">Per GB of the original video, from copying it to the work folder to putting the new file in its place.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    {% include "_savings.html" %}
+  </main>
+</body>
+</html>
