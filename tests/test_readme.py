@@ -8,6 +8,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 README = (REPO / "README.md").read_text(encoding="utf-8")
+CONFIGURATION = (REPO / "CONFIGURATION.md").read_text(encoding="utf-8")
 
 
 def local_targets() -> list[str]:
@@ -42,7 +43,7 @@ def test_every_variable_potato_reads_is_listed():
     import settings
     found |= {"POTATO_" + key.upper() for key in settings.TAUTULLI}
     found |= {option.env for option in settings.OPTIONS}
-    missing = sorted(name for name in found if f"`{name}`" not in README)
+    missing = sorted(name for name in found if f"`{name}`" not in CONFIGURATION)
     assert missing == []
 
 
@@ -50,11 +51,11 @@ def test_the_variables_table_is_up_to_date():
     table = subprocess.run([sys.executable, str(REPO / "dev" / "env-table.py")], capture_output=True, text=True,
                            check=True).stdout
     for line in table.strip().splitlines():
-        assert line in README, f"run python3 dev/env-table.py and update README.md: {line[:60]}"
+        assert line in CONFIGURATION, f"run python3 dev/env-table.py and update CONFIGURATION.md: {line[:60]}"
 
 
 # Private network addresses and Plex container mount names belong to someone's own server.
 @pytest.mark.parametrize("pattern", [r"\b192\.168\.\d", r"\b10\.\d+\.\d+\.\d", r"\b172\.(1[6-9]|2\d|3[01])\.\d",
                                      r"PLEX_[A-Z]+\b(?<!PLEX_PATHS)"])
 def test_nothing_from_a_particular_server(pattern):
-    assert re.search(pattern, README) is None
+    assert re.search(pattern, README + CONFIGURATION) is None

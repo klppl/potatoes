@@ -1,9 +1,9 @@
-"""Prints the README's table of POTATO_* variables, made from settings.py so none is left out.
+"""Prints the table of POTATO_* variables in CONFIGURATION.md, made from settings.py so none is left out.
 
     python3 dev/env-table.py
 
-Paste the output over the table under "Configuration" in README.md. tests/test_readme.py fails
-when a variable the code reads is missing from the README.
+Paste the output over the table in CONFIGURATION.md. tests/test_readme.py fails
+when a variable the code reads is missing from it.
 """
 import os
 import re
