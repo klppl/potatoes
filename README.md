@@ -22,6 +22,16 @@ works on a computer too.
 - **Also a simple file manager:** browse, upload, make folders, copy, move and delete, with a
   trash you can restore from.
 
+<p align="center">
+  <img src="screenshots/tablet.png" width="97%" alt="A folder of movies on a tablet, with one being shrunk and the total space saved at the bottom">
+</p>
+<p align="center">
+  <img src="screenshots/phone.png" width="32%" alt="TV shows on a phone, with the size of each folder">
+  <img src="screenshots/shrink.png" width="32%" alt="Shrinking a whole TV show: 48 videos, with a choice of presets">
+  <img src="screenshots/queue.png" width="32%" alt="The potato queue, with one video in progress and what the finished ones saved">
+</p>
+<p align="center"><sub>The files and numbers in these pictures are made up.</sub></p>
+
 ## Install on Unraid
 
 > **Not in Unraid's Apps tab yet.** Until potato is listed there, add it by hand (see
@@ -278,6 +288,7 @@ published name.
   git ignores `dev.env`, so your paths stay on your machine.
 - `unraid/potato.xml` is the template for Unraid's Apps tab, `unraid/icon.svg` the icon (`icon.png`
   is made from it, 512 × 512), and `ca_profile.xml` the page about this repository in Apps.
+- `screenshots/` holds the pictures for this page and for Apps, made with invented files.
 
 ## License
 

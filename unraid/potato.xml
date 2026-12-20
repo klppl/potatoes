@@ -20,6 +20,10 @@ NVIDIA: install the Nvidia Driver plugin, add --runtime=nvidia to Extra Paramete
   <WebUI>http://[IP]:[PORT:5000]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/stlxiii/potato/main/unraid/potato.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/stlxiii/potato/main/unraid/icon.png</Icon>
+  <Screenshot>https://raw.githubusercontent.com/stlxiii/potato/main/screenshots/tablet.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/stlxiii/potato/main/screenshots/phone.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/stlxiii/potato/main/screenshots/shrink.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/stlxiii/potato/main/screenshots/queue.png</Screenshot>
   <ExtraParams>--restart unless-stopped</ExtraParams>
   <Config Name="Password" Target="POTATO_PASSWORD" Default="" Mode="" Description="Choose the password you'll sign in with. Potato stays locked without one." Type="Variable" Display="always" Required="true" Mask="true"/>
   <Config Name="Media" Target="/data/Media" Default="" Mode="rw" Description="A share with your videos, such as /mnt/user/media. Fill in at least one of Media, Movies and TV, and leave the others empty. Use folders that already exist. Keep Read/Write (under Edit) for potato to be able to shrink videos there." Type="Path" Display="always" Required="false" Mask="false"/>
