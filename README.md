@@ -155,7 +155,11 @@ Which preset?
   Pick it if you're not sure.
 - **AV1** makes even smaller files, but it takes longer to make, and older devices can't play it.
 - **Balanced** is hard to tell from the original on a TV. **Smaller files** saves more, and you
-  may notice the difference on a big screen. **Higher quality** saves less.
+  may notice the difference on a big screen. **Higher quality** saves less. **Keep quality**
+  re-encodes on the CPU at high quality (10-bit x265, slow, CRF 18), keeps HDR10 colours, skips
+  videos whose bitrate is already low, and checks the picture quality afterwards, keeping the
+  original if quality drops below the limit. Duplicate it and turn on **Film grain** for grainy
+  films.
 - **720p for phones and tablets** also lowers the resolution, for videos you only watch on small
   screens.
 
@@ -168,7 +172,9 @@ Things to know:
   graphics chip does it in minutes. By default potato runs at the lowest priority, so the rest
   of the server comes first.
 - Videos that are already x265 (with an x265 preset) or AV1 (with an AV1 preset) are skipped,
-  and so are HDR and Dolby Vision videos, whose colors wouldn't survive.
+  and presets with low-bitrate skip turned on (such as **Keep quality**) also skip videos whose
+  bitrate is already low for their resolution. Dolby Vision, HDR10+ and HLG videos are skipped;
+  HDR10 is kept only by CPU x265 presets that turn on **Keep HDR10** (such as **Keep quality**).
 - Audio tracks, subtitles and chapters are kept. MP4 and MKV files stay MP4 and MKV. Other
   formats (AVI, WMV…) become MKV.
 - Potato only shrinks videos in folders it can write to.
@@ -211,6 +217,8 @@ container. A variable always wins, and the option then appears greyed out.
 | Videos at a time: shrink several at once on a big server (1 to 8) | `POTATO_SHRINK_JOBS` | `1` |
 | Processors: which CPU threads shrinking may use, numbered as in Unraid's CPU pinning (`0-3`, `2,3,6,7`) | `POTATO_SHRINK_CPUS` | all |
 | Priority: `lowest`, `low` or `normal` | `POTATO_SHRINK_PRIORITY` | `lowest` |
+| Minimum picture quality: for presets that check picture quality after shrinking, keep the original below this score (50 to 100) | `POTATO_SHRINK_MIN_VMAF` | `95` |
+| Skip 4K / 1080p / 720p / SD videos below: for presets that skip low-bitrate videos, leave videos alone under this bitrate (`0` disables) | `POTATO_SHRINK_MIN_BITRATE_2160P`, `_1080P`, `_720P`, `_SD` | `8`, `3`, `1.5`, `0.5` Mb/s |
 
 A variable with a value potato can't use is ignored, with a warning on the Log page.
 

@@ -99,6 +99,22 @@ OPTIONS = [
            "Lowest lets everything else on the server go first. Normal finishes sooner on a busy "
            "server. Applies from the next video.",
            choices=tuple((key, label) for key, (label, _) in PRIORITIES.items()), section="potato"),
+    # ---- Keep-quality: picture quality check & low-bitrate skip ----
+    Option("shrink_min_vmaf", "POTATO_SHRINK_MIN_VMAF", "number", 95, "Minimum picture quality",
+           "For presets that check picture quality after shrinking: keep the original if the score "
+           "falls below this (50 to 100; 95 is hard to tell from the original).", "", 50, 100, 1, section="potato"),
+    Option("shrink_min_bitrate_2160p", "POTATO_SHRINK_MIN_BITRATE_2160P", "number", 8, "Skip 4K videos below",
+           "For presets that skip low-bitrate videos: leave 4K videos alone under this bitrate. Set to 0 to never skip.",
+           "Mb/s", 0, 100, 0.5, section="potato"),
+    Option("shrink_min_bitrate_1080p", "POTATO_SHRINK_MIN_BITRATE_1080P", "number", 3, "Skip 1080p videos below",
+           "For presets that skip low-bitrate videos: leave 1080p videos alone under this bitrate. Set to 0 to never skip.",
+           "Mb/s", 0, 50, 0.5, section="potato"),
+    Option("shrink_min_bitrate_720p", "POTATO_SHRINK_MIN_BITRATE_720P", "number", 1.5, "Skip 720p videos below",
+           "For presets that skip low-bitrate videos: leave 720p videos alone under this bitrate. Set to 0 to never skip.",
+           "Mb/s", 0, 25, 0.1, section="potato"),
+    Option("shrink_min_bitrate_sd", "POTATO_SHRINK_MIN_BITRATE_SD", "number", 0.5, "Skip SD videos below",
+           "For presets that skip low-bitrate videos: leave videos smaller than 720p alone under this bitrate. Set to 0 to never skip.",
+           "Mb/s", 0, 10, 0.1, section="potato"),
 ]
 BY_KEY = {o.key: o for o in OPTIONS}
 TRUE, FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off", ""}
@@ -217,6 +233,16 @@ def shrink_cpus() -> set[int] | None:
 
 def shrink_nice() -> int:
     return PRIORITIES[get("shrink_priority")][1]
+
+
+def shrink_min_bitrates() -> dict[str, float]:
+    """Minimum source video bitrate per resolution tier, in bits/sec (0 disables skipping that tier)."""
+    return {
+        "2160p": float(get("shrink_min_bitrate_2160p")) * 1_000_000,
+        "1080p": float(get("shrink_min_bitrate_1080p")) * 1_000_000,
+        "720p": float(get("shrink_min_bitrate_720p")) * 1_000_000,
+        "sd": float(get("shrink_min_bitrate_sd")) * 1_000_000,
+    }
 
 
 def problems() -> list[str]:

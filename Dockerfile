@@ -1,3 +1,24 @@
+# Build Netflix's standalone vmaf CLI (with built-in vmaf_v0.6.1 model) so keep-quality
+# encodes can verify VMAF without replacing Debian's ffmpeg or its VAAPI/NVENC drivers.
+FROM python:3.13-slim AS vmaf-builder
+
+ARG VMAF_VERSION=v3.2.1
+ARG VMAF_SHA256=5df7386911bc15fd1ca783132528748d219768ae4fc5f8e0b61184f041648092
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl g++ gcc meson nasm ninja-build xxd \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL "https://github.com/Netflix/vmaf/archive/refs/tags/${VMAF_VERSION}.tar.gz" -o /tmp/vmaf.tar.gz \
+ && echo "${VMAF_SHA256}  /tmp/vmaf.tar.gz" | sha256sum -c - \
+ && mkdir /tmp/vmaf && tar -xzf /tmp/vmaf.tar.gz -C /tmp/vmaf --strip-components=1 \
+ && meson setup /tmp/vmaf/libvmaf/build /tmp/vmaf/libvmaf \
+    --buildtype=release \
+    --default-library=static \
+    -Dbuilt_in_models=true \
+    -Denable_tests=false \
+    -Denable_docs=false \
+ && ninja -C /tmp/vmaf/libvmaf/build tools/vmaf \
+ && strip /tmp/vmaf/libvmaf/build/tools/vmaf
+
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -17,6 +38,7 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
  && apt-get update && apt-get install -y --no-install-recommends ffmpeg \
     intel-media-va-driver-non-free i965-va-driver-shaders mesa-va-drivers \
  && rm -rf /var/lib/apt/lists/*
+COPY --from=vmaf-builder /tmp/vmaf/libvmaf/build/tools/vmaf /usr/local/bin/vmaf
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 
 COPY requirements.txt ./
